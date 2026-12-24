@@ -1,0 +1,1 @@
+import{a as e}from"./index-tQEZTLpY.js";async function t(t,n={}){let r=new Headers(n.headers||{});n.body!==void 0&&!r.has(`Content-Type`)&&r.set(`Content-Type`,`application/json`);let i=await e(`/api${t}`,{...n,headers:r}),a=await i.json().catch(()=>({}));if(!i.ok){let e=Error(a.error||`Não foi possível concluir a operação.`);throw e.status=i.status,e.data=a,e}return a}export{t};
