@@ -16,7 +16,12 @@ const paymentLabels = {
 };
 const currency = (value) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const formatSaleDate = (value) => new Date(value).toLocaleString('pt-BR');
-const saleStatusLabels = { completed: 'Concluída', cancelled: 'Cancelada', returned: 'Devolvida' };
+const saleStatusLabels = {
+  pending_payment: 'Aguardando Pix',
+  completed: 'Concluída',
+  cancelled: 'Cancelada',
+  returned: 'Devolvida'
+};
 
 function getReversal(sale) {
   const reversal = sale.pdv_sale_reversals;

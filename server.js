@@ -20,6 +20,7 @@ const FRONTEND_INDEX = path.join(FRONTEND_PATH, 'index.html');
 const SMTP_BASE_FIELDS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_FROM'];
 const OUTLOOK_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const OUTLOOK_SMTP_SCOPE = 'https://outlook.office.com/SMTP.Send offline_access';
+const MERCADOPAGO_API_URL = 'https://api.mercadopago.com';
 let outlookAccessToken = null;
 let outlookTokenRequest = null;
 
@@ -946,6 +947,14 @@ function responderErroTurnos(res, error) {
     if (error.code === 'P0001') {
         return res.status(409).json({ error: error.message || 'A operação de caixa não pode ser concluída.' });
     }
+    if (
+        ['42P01', 'PGRST202', 'PGRST205'].includes(error.code)
+        && /close_pdv_shift|pdv_pix_payments/i.test(String(error.message || ''))
+    ) {
+        return res.status(503).json({
+            error: 'O controle Pix ainda não foi configurado. Execute supabase/pdv-pix-payments.sql no SQL Editor do Supabase.'
+        });
+    }
     if (error.code === '42P01' || error.code === 'PGRST205') {
         return res.status(503).json({
             error: 'A tabela public.pdv_shifts não existe. Execute supabase/pdv-shifts.sql no SQL Editor do Supabase.'
@@ -965,6 +974,104 @@ function valorDeCaixaValido(valor) {
         valor >= 0 &&
         valor <= 9999999999.99 &&
         Math.abs(valor * 100 - Math.round(valor * 100)) < 1e-7;
+}
+
+async function consultarOrderMercadoPago(orderId) {
+    const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+    if (!accessToken) {
+        throw new Error('O Mercado Pago ainda não está configurado no servidor.');
+    }
+
+    let response;
+    try {
+        response = await fetch(`${MERCADOPAGO_API_URL}/v1/orders/${encodeURIComponent(orderId)}`, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(10000)
+        });
+    } catch (error) {
+        error.code = 'MERCADOPAGO_UNAVAILABLE';
+        throw error;
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const error = new Error('Não foi possível consultar a cobrança no Mercado Pago.');
+        error.status = response.status;
+        error.code = 'MERCADOPAGO_UNAVAILABLE';
+        throw error;
+    }
+    return result;
+}
+
+async function buscarPixAtivo(shiftId, operatorId) {
+    const { data, error } = await supabaseAdmin
+        .from('pdv_pix_payments')
+        .select('id,sale_id,provider,provider_order_id,external_reference,idempotency_key,amount,qr_data,expires_at,status,provider_status,pdv_sales!inner(id,sale_number,shift_id,operator_id,register_number,status)')
+        .eq('pdv_sales.shift_id', shiftId)
+        .eq('pdv_sales.operator_id', operatorId)
+        .in('status', ['creating', 'pending'])
+        .maybeSingle();
+    if (error) throw error;
+    return data;
+}
+
+function respostaPix(payment, sale, status = payment.status) {
+    return {
+        payment_id: payment.id,
+        sale_id: payment.sale_id,
+        sale_number: sale.sale_number,
+        amount: Number(payment.amount),
+        qr_data: payment.qr_data,
+        expires_at: payment.expires_at,
+        status
+    };
+}
+
+async function atualizarStatusPix(payment) {
+    if (payment.status !== 'pending' || !payment.provider_order_id) {
+        return respostaPix(payment, payment.pdv_sales);
+    }
+
+    const order = await consultarOrderMercadoPago(payment.provider_order_id);
+    if (
+        order.external_reference !== payment.external_reference
+        || order.currency !== 'BRL'
+        || !Number.isFinite(Number(order.total_amount))
+        || Math.round(Number(order.total_amount) * 100) !== Math.round(Number(payment.amount) * 100)
+    ) {
+        throw new Error('Os dados consultados do Mercado Pago não correspondem à cobrança registrada.');
+    }
+
+    const payments = Array.isArray(order.transactions?.payments) ? order.transactions.payments : [];
+    const paidPayment = payments.find((item) =>
+        String(item.status || '').toLowerCase() === 'processed'
+        && Math.round(Number(item.amount) * 100) === Math.round(Number(payment.amount) * 100)
+    );
+    const terminalPayment = payments.find((item) =>
+        ['expired', 'cancelled', 'canceled', 'rejected'].includes(String(item.status || '').toLowerCase())
+    );
+    const orderStatus = String(order.status || '').toLowerCase();
+    const terminalStatus = ['expired', 'cancelled', 'canceled', 'rejected'].includes(orderStatus)
+        ? orderStatus
+        : String(terminalPayment?.status || '').toLowerCase();
+    const paid = orderStatus === 'processed' && Boolean(paidPayment);
+    const normalizedStatus = paid
+        ? 'processed'
+        : paidPayment
+            ? 'payment_processed_order_not_confirmed'
+            : terminalStatus || orderStatus;
+
+    const { data, error } = await supabaseAdmin.rpc('finish_pdv_pix_payment', {
+        p_payment_id: payment.id,
+        p_provider_order_id: payment.provider_order_id,
+        p_provider_status: normalizedStatus,
+        p_provider_amount: Number(order.total_amount),
+        p_paid: paid
+    });
+    if (error) throw error;
+    return {
+        ...respostaPix(payment, payment.pdv_sales, data?.status || payment.status),
+        sale_number: data?.sale_number || payment.pdv_sales.sale_number
+    };
 }
 
 app.get(
@@ -1067,22 +1174,15 @@ app.patch(
             return res.status(400).json({ error: 'Identificador de turno inválido.' });
         }
 
-        const { data, error } = await supabaseAdmin
-            .from('pdv_shifts')
-            .update({ closing_cash: closingCash, closed_at: new Date().toISOString() })
-            .eq('id', req.params.id)
-            .eq('operator_id', req.authUser.id)
-            .is('closed_at', null)
-            .select('id, register_number, operator_id, operator_name, operator_role, opened_at, opening_cash, closed_at, closing_cash')
-            .maybeSingle();
+        const { data, error } = await supabaseAdmin.rpc('close_pdv_shift', {
+            p_shift_id: req.params.id,
+            p_operator_id: req.authUser.id,
+            p_closing_cash: closingCash
+        });
 
         if (error) {
             return responderErroTurnos(res, error);
         }
-        if (!data) {
-            return res.status(404).json({ error: 'O turno não está mais aberto ou pertence a outro operador.' });
-        }
-
         return res.json({ data });
     }
 );
@@ -1279,6 +1379,261 @@ app.post(
         }
     }
 );
+
+app.post(
+    '/api/pdv/pix',
+    exigirSupabase,
+    exigirUsuario,
+    exigirAcessoPdv,
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const shiftId = String(req.body?.shiftId || '');
+        const provider = req.body?.provider || 'mercadopago';
+        const items = req.body?.items;
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+        const validItems = Array.isArray(items) && items.length >= 1 && items.length <= 100
+            && !items.some((item) => !Number.isSafeInteger(item?.product_id)
+                || item.product_id <= 0
+                || typeof item.quantity !== 'number'
+                || !Number.isFinite(item.quantity)
+                || item.quantity <= 0
+                || item.quantity > 1000000
+                || Math.abs(item.quantity * 1000 - Math.round(item.quantity * 1000)) > 1e-7);
+        if (!uuidPattern.test(shiftId)) {
+            return res.status(400).json({ error: 'Identificador de turno inválido.' });
+        }
+        if (provider !== 'mercadopago') {
+            return res.status(501).json({ error: 'A integração Cielo será adicionada em uma próxima etapa.' });
+        }
+
+        const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+        if (!accessToken) {
+            return res.status(503).json({ error: 'Configure as credenciais de teste do Mercado Pago no servidor antes de gerar cobranças.' });
+        }
+
+        try {
+            const { data: shiftData, error: shiftError } = await supabaseAdmin
+                .from('pdv_shifts')
+                .select('id,register_number')
+                .eq('id', shiftId)
+                .eq('operator_id', req.authUser.id)
+                .is('closed_at', null)
+                .maybeSingle();
+            if (shiftError) throw shiftError;
+            if (!shiftData) return res.status(409).json({ error: 'O caixa não está aberto ou não pertence a este operador.' });
+
+            const posId = process.env[`MERCADOPAGO_POS_ID_CAIXA_${shiftData.register_number}`];
+            if (!posId) {
+                return res.status(503).json({ error: `Configure o ID do ponto de venda do Mercado Pago para o Caixa ${shiftData.register_number}.` });
+            }
+
+            let payment = await buscarPixAtivo(shiftId, req.authUser.id);
+            if (payment?.status === 'pending') {
+                return res.json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+
+            if (!payment) {
+                if (!validItems) {
+                    return res.status(400).json({ error: 'Informe de 1 a 100 itens válidos para gerar o Pix.' });
+                }
+                const { data: started, error: startError } = await supabaseAdmin.rpc('begin_pdv_pix_payment', {
+                    p_shift_id: shiftId,
+                    p_operator_id: req.authUser.id,
+                    p_items: items,
+                    p_idempotency_key: randomUUID()
+                });
+                if (startError) {
+                    payment = await buscarPixAtivo(shiftId, req.authUser.id);
+                    if (!payment) throw startError;
+                } else {
+                    payment = await buscarPixAtivo(shiftId, req.authUser.id);
+                    if (!payment && started?.payment_id) {
+                        const { data, error } = await supabaseAdmin
+                            .from('pdv_pix_payments')
+                            .select('id,sale_id,provider,provider_order_id,external_reference,idempotency_key,amount,qr_data,expires_at,status,provider_status,pdv_sales!inner(id,sale_number,shift_id,operator_id,register_number,status)')
+                            .eq('id', started.payment_id)
+                            .eq('pdv_sales.operator_id', req.authUser.id)
+                            .maybeSingle();
+                        if (error) throw error;
+                        payment = data;
+                    }
+                }
+            }
+            if (!payment) {
+                throw new Error('Não foi possível localizar a cobrança Pix iniciada.');
+            }
+            if (payment.status === 'pending') {
+                return res.json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+
+            let orderResponse;
+            try {
+                orderResponse = await fetch(`${MERCADOPAGO_API_URL}/v1/orders`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${accessToken}`,
+                        'Content-Type': 'application/json',
+                        'X-Idempotency-Key': payment.idempotency_key
+                    },
+                    body: JSON.stringify({
+                        type: 'qr',
+                        total_amount: Number(payment.amount).toFixed(2),
+                        description: `Venda ${payment.pdv_sales.sale_number}`,
+                        external_reference: payment.external_reference,
+                        expiration_time: 'PT10M',
+                        config: { qr: { external_pos_id: posId, mode: 'dynamic' } },
+                        transactions: { payments: [{ amount: Number(payment.amount).toFixed(2) }] }
+                    }),
+                    signal: AbortSignal.timeout(15000)
+                });
+            } catch (error) {
+                console.error('Não foi possível confirmar a criação da order no Mercado Pago.', error);
+                return res.status(202).json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+            const order = await orderResponse.json().catch(() => ({}));
+            if (!orderResponse.ok) {
+                if (orderResponse.status >= 400 && orderResponse.status < 500) {
+                    const { error: finishError } = await supabaseAdmin.rpc('finish_pdv_pix_payment', {
+                        p_payment_id: payment.id,
+                        p_provider_order_id: null,
+                        p_provider_status: 'failed',
+                        p_provider_amount: null,
+                        p_paid: false
+                    });
+                    if (finishError) throw finishError;
+                    return res.status(422).json({ error: 'O Mercado Pago recusou os dados da cobrança. Confira a aplicação, loja e caixa configurados.' });
+                }
+                return res.status(202).json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+
+            const qrData = order.type_response?.qr_data;
+            if (!order.id || order.external_reference !== payment.external_reference || typeof qrData !== 'string' || !qrData) {
+                console.error('O Mercado Pago retornou uma order incompleta para o Pix do PDV.');
+                return res.status(202).json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+
+            const { data: saved, error: saveError } = await supabaseAdmin.rpc('set_pdv_pix_payment_qr', {
+                p_payment_id: payment.id,
+                p_provider_order_id: String(order.id),
+                p_qr_data: qrData,
+                p_provider_status: String(order.status || '')
+            });
+            if (saveError) {
+                console.error('A order Pix foi criada, mas ainda não foi salva no sistema.', saveError);
+                return res.status(202).json({ data: respostaPix(payment, payment.pdv_sales) });
+            }
+
+            return res.status(201).json({
+                data: {
+                    payment_id: payment.id,
+                    sale_id: payment.sale_id,
+                    sale_number: payment.pdv_sales.sale_number,
+                    amount: Number(saved.amount),
+                    qr_data: saved.qr_data,
+                    expires_at: saved.expires_at,
+                    status: saved.status
+                }
+            });
+        } catch (error) {
+            console.error('Erro ao criar cobrança Pix do PDV.', error);
+            if (error.code === 'P0001') {
+                return res.status(409).json({ error: error.message || 'Não foi possível iniciar a cobrança Pix.' });
+            }
+            if (['42P01', 'PGRST202', 'PGRST205'].includes(error.code)
+                && /pdv_pix_payments|begin_pdv_pix_payment|set_pdv_pix_payment_qr|finish_pdv_pix_payment/i.test(String(error.message || ''))) {
+                return res.status(503).json({ error: 'A integração Pix ainda não foi configurada. Execute supabase/pdv-pix-payments.sql no SQL Editor do Supabase.' });
+            }
+            if (error.code === '23505') {
+                return res.status(409).json({ error: 'Já existe uma cobrança Pix pendente neste caixa. Atualize o PDV.' });
+            }
+            return res.status(500).json({ error: 'Não foi possível iniciar a cobrança Pix.' });
+        }
+    }
+);
+
+app.get(
+    '/api/pdv/pix/current',
+    exigirSupabase,
+    exigirUsuario,
+    exigirAcessoPdv,
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const shiftId = String(req.query.shiftId || '');
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(shiftId)) {
+            return res.status(400).json({ error: 'Identificador de turno inválido.' });
+        }
+        try {
+            const payment = await buscarPixAtivo(shiftId, req.authUser.id);
+            if (!payment) return res.json({ data: null });
+            let data = respostaPix(payment, payment.pdv_sales);
+            if (payment.status === 'pending') {
+                try {
+                    data = await atualizarStatusPix(payment);
+                } catch (error) {
+                    if (error.code !== 'MERCADOPAGO_UNAVAILABLE') throw error;
+                    console.error('Status do Pix indisponível; mostrando novamente o QR salvo.', error);
+                }
+            }
+            return res.json({ data });
+        } catch (error) {
+            console.error('Erro ao recuperar cobrança Pix pendente.', error);
+            return res.status(500).json({ error: 'Não foi possível recuperar a cobrança Pix pendente.' });
+        }
+    }
+);
+
+app.get(
+    '/api/pdv/pix/:id',
+    exigirSupabase,
+    exigirUsuario,
+    exigirAcessoPdv,
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(req.params.id)) {
+            return res.status(400).json({ error: 'Identificador de cobrança inválido.' });
+        }
+        try {
+            const { data: payment, error } = await supabaseAdmin
+                .from('pdv_pix_payments')
+                .select('id,sale_id,provider,provider_order_id,external_reference,idempotency_key,amount,qr_data,expires_at,status,provider_status,pdv_sales!inner(id,sale_number,shift_id,operator_id,register_number,status)')
+                .eq('id', req.params.id)
+                .eq('pdv_sales.operator_id', req.authUser.id)
+                .maybeSingle();
+            if (error) throw error;
+            if (!payment) return res.status(404).json({ error: 'Cobrança Pix não encontrada.' });
+            const data = ['creating', 'pending'].includes(payment.status)
+                ? await atualizarStatusPix(payment)
+                : respostaPix(payment, payment.pdv_sales);
+            return res.json({ data });
+        } catch (error) {
+            console.error('Erro ao consultar cobrança Pix do PDV.', error);
+            return res.status(502).json({ error: 'Não foi possível confirmar o status do Pix. A cobrança continua protegida; tente novamente.' });
+        }
+    }
+);
+
+app.post('/api/webhooks/mercadopago', async (req, res) => {
+    if (!supabaseAdmin || !process.env.MERCADOPAGO_ACCESS_TOKEN) {
+        return res.status(503).json({ error: 'Integração de pagamentos indisponível.' });
+    }
+    const orderId = String(req.body?.data?.id || req.query['data.id'] || '');
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(orderId)) return res.sendStatus(200);
+    try {
+        const { data: payment, error } = await supabaseAdmin
+            .from('pdv_pix_payments')
+            .select('id,sale_id,provider,provider_order_id,external_reference,idempotency_key,amount,qr_data,expires_at,status,provider_status,pdv_sales!inner(id,sale_number,shift_id,operator_id,register_number,status)')
+            .eq('provider_order_id', orderId)
+            .eq('status', 'pending')
+            .maybeSingle();
+        if (error) throw error;
+        if (!payment) return res.sendStatus(200);
+        await atualizarStatusPix(payment);
+        return res.sendStatus(200);
+    } catch (error) {
+        console.error('Erro ao processar notificação do Mercado Pago.', error);
+        return res.sendStatus(500);
+    }
+});
 
 app.post(
     '/api/pdv/sales/:id/reverse',

@@ -100,7 +100,9 @@ Editor do Supabase, aplique os scripts nesta ordem:
 4. `pdv-sales.sql`, que cria as vendas e a função transacional do PDV;
 5. `pdv-cash-management.sql`, para registrar entradas e sangrias vinculadas a
    turnos abertos;
-6. `pdv-sale-reversals.sql`, para permitir cancelamentos e devoluções totais.
+6. `pdv-sale-reversals.sql`, para permitir cancelamentos e devoluções totais;
+7. `pdv-pix-payments.sql`, para gerar cobranças Pix do Mercado Pago e concluir a
+   venda somente após a confirmação do pagamento.
 
 Configure `SUPABASE_SERVICE_ROLE_KEY` no backend e confirme que `SUPABASE_URL`
 aponta para o mesmo projeto Supabase onde os scripts foram executados. Depois,
@@ -115,7 +117,31 @@ fora do sistema, pelo meio original, e confirme a operação no histórico de ve
 `pdv-cash-management.sql`. O dinheiro esperado é calculado com o fundo inicial,
 vendas em dinheiro e movimentações registradas. **Fluxo de Caixa** mostra vendas
 registradas e despesas marcadas como pagas, sem prever vendas futuras nem mostrar
-um saldo bancário. A tela não confirma liquidação de PIX/cartão.
+um saldo bancário. O Pix de QR integrado só entra como venda após a confirmação do
+Mercado Pago; pagamentos registrados manualmente e pagamentos por cartão não têm
+liquidação confirmada pelo sistema.
+
+### Pix do PDV
+
+O botão **Gerar QR Pix Mercado Pago** cria uma order dinâmica e mostra o QR e o
+código copia e cola. O sistema consulta o status diretamente no Mercado Pago e
+só conclui a venda após confirmar o status `processed`, a referência e o valor da
+order. O estoque fica reservado enquanto o pagamento aguarda; se a cobrança
+expirar ou for cancelada no provedor, o estoque é liberado. O caixa não pode ser
+fechado enquanto houver Pix pendente.
+
+Configure no backend (ou nas variáveis do Render) `MERCADOPAGO_ACCESS_TOKEN`,
+`MERCADOPAGO_POS_ID_CAIXA_1` e `MERCADOPAGO_POS_ID_CAIXA_2`. Comece com a
+credencial de teste, a loja e os PDVs de teste criados no Mercado Pago; nunca
+coloque o token no frontend, no GitHub ou em mensagens. Configure também a URL
+HTTPS `https://SEU-DOMINIO/api/webhooks/mercadopago` como notificação do tópico
+**Order** da aplicação Mercado Pago. O webhook não é usado como prova de
+pagamento: o servidor consulta novamente a order na API autenticada antes de
+alterar a venda. A tela do PDV também consulta o status enquanto aguarda.
+
+O registro manual de pagamento Pix continua disponível para pagamentos
+recebidos por fora do QR integrado e deve ser usado somente após conferir o
+recebimento. A integração Cielo ainda não está habilitada nesta etapa.
 
 ## Cadastro de clientes
 

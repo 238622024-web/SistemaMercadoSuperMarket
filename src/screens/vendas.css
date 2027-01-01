@@ -23,6 +23,11 @@
   background: #fee2e2;
 }
 
+.sale-status-pending_payment {
+  color: #92400e;
+  background: #fef3c7;
+}
+
 .sale-status-returned {
   color: #9a3412;
   background: #ffedd5;

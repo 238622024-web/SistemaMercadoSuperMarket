@@ -194,6 +194,130 @@
   line-height: 1.45;
 }
 
+.pdv-pix-start,
+.pdv-pix-resume {
+  width: 100%;
+  min-height: 42px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid #047857;
+  border-radius: 9px;
+  color: #fff;
+  background: #059669;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pdv-pix-resume {
+  border-color: #b45309;
+  background: #d97706;
+}
+
+.pdv-pix-start:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.pdv-pix-overlay {
+  position: fixed;
+  z-index: 2100;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 20px;
+  background: #0f172a99;
+}
+
+.pdv-pix-modal {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(100%, 430px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  padding: 26px;
+  border: 1px solid #dbe3ee;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 24px 70px #0f172a40;
+  text-align: center;
+}
+
+.pdv-pix-modal h2 {
+  margin: 0;
+  color: #172033;
+  font-size: 22px;
+}
+
+.pdv-pix-modal > p {
+  margin: 0;
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.pdv-pix-qr {
+  width: min(256px, 72vw);
+  height: auto;
+  image-rendering: pixelated;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.pdv-pix-modal label {
+  justify-self: start;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pdv-pix-modal textarea {
+  width: 100%;
+  min-height: 74px;
+  padding: 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #334155;
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.pdv-pix-copy,
+.pdv-pix-hide {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid #047857;
+  border-radius: 8px;
+  color: #fff;
+  background: #059669;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pdv-pix-hide {
+  border-color: #cbd5e1;
+  color: #334155;
+  background: #fff;
+}
+
+.pdv-pix-modal .pdv-pix-wait {
+  color: #92400e;
+  font-size: 12px;
+}
+
+.pdv-pix-modal small {
+  color: #64748b;
+  font-size: 11px;
+}
+
 .pdv-container.has-active-shift .pdv-sale-feedback {
   margin: 0 0 10px;
   padding: 9px 10px;
@@ -238,6 +362,13 @@
 
   .pdv-active-screen .products-area {
     min-height: 70vh;
+  }
+}
+
+@media (max-width: 480px) {
+  .pdv-pix-modal {
+    gap: 10px;
+    padding: 22px 16px 16px;
   }
 
   .pdv-active-screen .cart-area {

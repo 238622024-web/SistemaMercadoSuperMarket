@@ -1,7 +1,8 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { authorizedFetch } from '../auth.js';
 import { AuthContext } from '../authContext.js';
 import { roleLabel } from '../roles.js';
+import QRCode from 'qrcode';
 import pageCss from '../../ProjetoSuperMarket/pdv/style.css?inline';
 import sidebarCss from "../../ProjetoSuperMarket/sidebar.css?inline";
 import pdvReactCss from './pdv-react.css?inline';
@@ -19,6 +20,11 @@ export default function pdvScreen(props) {
   const [saleError, setSaleError] = useState('');
   const [saleNotice, setSaleNotice] = useState('');
   const [savingSale, setSavingSale] = useState(false);
+  const [pixPayment, setPixPayment] = useState(null);
+  const [pixQrImage, setPixQrImage] = useState('');
+  const [pixModalOpen, setPixModalOpen] = useState(false);
+  const [creatingPix, setCreatingPix] = useState(false);
+  const pollingPix = useRef(false);
   const [registers, setRegisters] = useState([]);
   const [loadingShift, setLoadingShift] = useState(true);
   const [shiftError, setShiftError] = useState('');
@@ -74,6 +80,84 @@ export default function pdvScreen(props) {
     }
   }, [activeShiftId, loadProducts]);
 
+  const handlePixStatus = useCallback((payment) => {
+    if (payment.status === 'paid') {
+      setSaleNotice(`Pagamento Pix confirmado. Venda ${payment.sale_number} concluída.`);
+      setSaleError('');
+      setCart([]);
+      setPaymentMethod('money');
+      setPixPayment(null);
+      setPixModalOpen(false);
+      void loadProducts();
+      return;
+    }
+    if (['expired', 'cancelled', 'failed'].includes(payment.status)) {
+      setSaleNotice(`A cobrança Pix ${payment.status === 'expired' ? 'expirou' : 'foi encerrada'}; o estoque foi liberado.`);
+      setSaleError('');
+      setPixPayment(null);
+      setPixModalOpen(false);
+      void loadProducts();
+      return;
+    }
+    setPixPayment(payment);
+  }, [loadProducts]);
+
+  useEffect(() => {
+    if (!activeShiftId) return undefined;
+    let active = true;
+    authorizedFetch(`/api/pdv/pix/current?shiftId=${encodeURIComponent(activeShiftId)}`)
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Não foi possível recuperar a cobrança Pix.');
+        if (active && result.data) {
+          handlePixStatus(result.data);
+          if (['creating', 'pending'].includes(result.data.status)) setPixModalOpen(true);
+        }
+      })
+      .catch((error) => {
+        if (active) setSaleError(error.message || 'Não foi possível verificar se há um Pix pendente.');
+      });
+    return () => { active = false; };
+  }, [activeShiftId, handlePixStatus]);
+
+  useEffect(() => {
+    if (!pixPayment?.qr_data) {
+      setPixQrImage('');
+      return undefined;
+    }
+    let active = true;
+    QRCode.toDataURL(pixPayment.qr_data, { width: 256, margin: 1 })
+      .then((image) => { if (active) setPixQrImage(image); })
+      .catch((error) => {
+        console.error('Não foi possível gerar a imagem do QR Pix.', error);
+        if (active) setSaleError('Não foi possível exibir o QR Code. Use o código Pix copia e cola abaixo.');
+      });
+    return () => { active = false; };
+  }, [pixPayment?.qr_data]);
+
+  useEffect(() => {
+    if (!pixPayment?.payment_id || !['creating', 'pending'].includes(pixPayment.status)) return undefined;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      if (pollingPix.current) return;
+      pollingPix.current = true;
+      try {
+        const response = await authorizedFetch(`/api/pdv/pix/${encodeURIComponent(pixPayment.payment_id)}`);
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Não foi possível consultar o Pix.');
+        if (active && result.data) handlePixStatus(result.data);
+      } catch (error) {
+        if (active) setSaleError(error.message || 'Falha ao consultar o pagamento Pix. A cobrança continua pendente.');
+      } finally {
+        pollingPix.current = false;
+      }
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [pixPayment?.payment_id, pixPayment?.status, handlePixStatus]);
+
   useEffect(() => {
     if (!shift) return undefined;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -103,6 +187,16 @@ export default function pdvScreen(props) {
     }
   }
 
+  async function copyPixCode() {
+    try {
+      await navigator.clipboard.writeText(pixPayment.qr_data);
+      setSaleNotice('Código Pix copia e cola copiado.');
+      setSaleError('');
+    } catch {
+      setSaleError('Não foi possível copiar automaticamente. Selecione e copie o código Pix.');
+    }
+  }
+
   async function closeShift(event) {
     event.preventDefault();
     if (!shift || !window.confirm(`Deseja fechar o Caixa ${shift.register_number}?`)) return;
@@ -129,7 +223,7 @@ export default function pdvScreen(props) {
   }
 
   function addProduct(product) {
-    if (savingSale) return;
+    if (savingSale || pixPayment) return;
     setSaleError('');
     setSaleNotice('');
     const existing = cart.find((item) => item.id === product.id);
@@ -148,7 +242,7 @@ export default function pdvScreen(props) {
   }
 
   function changeQuantity(productId, delta) {
-    if (savingSale) return;
+    if (savingSale || pixPayment) return;
     setSaleError('');
     const selected = cart.find((item) => item.id === productId);
     if (!selected) return;
@@ -163,7 +257,7 @@ export default function pdvScreen(props) {
   }
 
   async function finalizeSale() {
-    if (!shift || !cart.length || savingSale) return;
+    if (!shift || !cart.length || savingSale || pixPayment) return;
     const total = cart.reduce((sum, item) => sum + Number(item.preco_venda) * item.quantity, 0);
     const paymentNames = {
       money: 'Dinheiro',
@@ -201,6 +295,33 @@ export default function pdvScreen(props) {
     }
   }
 
+  async function createPixPayment() {
+    const recovering = pixPayment?.status === 'creating';
+    if (!shift || (!cart.length && !recovering) || creatingPix || (pixPayment && !recovering)) return;
+    setCreatingPix(true);
+    setSaleError('');
+    setSaleNotice('');
+    try {
+      const response = await authorizedFetch('/api/pdv/pix', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shiftId: shift.id,
+          provider: 'mercadopago',
+          items: cart.map((item) => ({ product_id: Number(item.id), quantity: item.quantity }))
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Não foi possível gerar o QR Pix.');
+      handlePixStatus(result.data);
+      setPixModalOpen(true);
+    } catch (error) {
+      setSaleError(error.message || 'Não foi possível gerar o QR Pix.');
+    } finally {
+      setCreatingPix(false);
+    }
+  }
+
   function formatDuration(openedAt) {
     const seconds = Math.max(0, Math.floor((now - new Date(openedAt).getTime()) / 1000));
     const hours = String(Math.floor(seconds / 3600)).padStart(2, '0');
@@ -218,6 +339,7 @@ export default function pdvScreen(props) {
   const categories = [...new Set(products.map((product) => product.categoria).filter(Boolean))];
   const cartTotal = cart.reduce((sum, item) => sum + Number(item.preco_venda) * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const pixPending = Boolean(pixPayment);
   const currency = (value) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const quantityLabel = (value, unit) => `${Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ${unit || 'un'}`;
 
@@ -274,7 +396,7 @@ export default function pdvScreen(props) {
                   <div className="header-actions">
                     <button className="header-btn" data-legacy-action="window.location.href = '../dashboard/index.html'">Dashboard</button>
                     <button className="header-btn" type="button" onClick={() => window.location.assign('/vendas')}>Histórico</button>
-                    <button className="header-btn" type="button" onClick={() => { setClosingCash(''); setShowCloseShift(true); }} disabled={savingSale}>Fechar caixa</button>
+                    <button className="header-btn" type="button" onClick={() => { setClosingCash(''); setShowCloseShift(true); }} disabled={savingSale || pixPending}>Fechar caixa</button>
                   </div>
                 </div>
               </div>
@@ -288,7 +410,7 @@ export default function pdvScreen(props) {
             <div className="search-bar">
               <div className="search-input-wrapper">
                 <svg className="search-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path></svg>
-                <input type="search" className="search-input" id="searchInput" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} onKeyDown={(event) => {
+                <input type="search" className="search-input" id="searchInput" value={productSearch} disabled={pixPending} onChange={(event) => setProductSearch(event.target.value)} onKeyDown={(event) => {
                   if (event.key === 'Enter') {
                     const exactBarcode = products.find((product) => product.codigo_barras === productSearch.trim() || product.codigo === productSearch.trim());
                     if (exactBarcode) {
@@ -303,8 +425,8 @@ export default function pdvScreen(props) {
             </div>
           </div>
           <div className="categories-bar"><div className="categories-scroll">
-            <button className={`category-chip${activeCategory ? '' : ' active'}`} type="button" onClick={() => setActiveCategory('')}>Todos</button>
-            {categories.map((category) => <button className={`category-chip${activeCategory === category ? ' active' : ''}`} type="button" key={category} onClick={() => setActiveCategory(category)}>{category}</button>)}
+            <button className={`category-chip${activeCategory ? '' : ' active'}`} type="button" disabled={pixPending} onClick={() => setActiveCategory('')}>Todos</button>
+            {categories.map((category) => <button className={`category-chip${activeCategory === category ? ' active' : ''}`} type="button" key={category} disabled={pixPending} onClick={() => setActiveCategory(category)}>{category}</button>)}
           </div></div>
           {productsError && <div className="pdv-sale-feedback error" role="alert">{productsError} <button type="button" onClick={() => void loadProducts()}>Tentar novamente</button></div>}
           <div className="products-grid" id="productsGrid">
@@ -312,7 +434,7 @@ export default function pdvScreen(props) {
               visibleProducts.length ? visibleProducts.map((product) => {
                 const stock = Number(product.estoque_atual || 0);
                 const outOfStock = stock <= 0;
-                return <button className={`product-card${stock <= Number(product.estoque_minimo || 0) ? ' low-stock' : ''}`} type="button" key={product.id} disabled={outOfStock || savingSale} onClick={() => addProduct(product)}>
+                return <button className={`product-card${stock <= Number(product.estoque_minimo || 0) ? ' low-stock' : ''}`} type="button" key={product.id} disabled={outOfStock || savingSale || pixPending} onClick={() => addProduct(product)}>
                   {stock <= Number(product.estoque_minimo || 0) && !outOfStock && <span className="low-stock-badge">Estoque baixo</span>}
                   {product.imagem_url ? <img className="product-image" src={product.imagem_url} alt="" /> : <span className="product-image" aria-hidden="true">📦</span>}
                   <span className="product-name">{product.nome}</span>
@@ -332,9 +454,9 @@ export default function pdvScreen(props) {
                 <div className="item-name">{item.nome}</div>
                 <div className="item-price">{currency(item.preco_venda)} / {item.unidade || 'un'}</div>
                 <div className="quantity-control">
-                  <button className="qty-btn" type="button" onClick={() => changeQuantity(item.id, -increment)} aria-label={`Diminuir quantidade de ${item.nome}`}>−</button>
+                  <button className="qty-btn" type="button" disabled={pixPending} onClick={() => changeQuantity(item.id, -increment)} aria-label={`Diminuir quantidade de ${item.nome}`}>−</button>
                   <span className="qty-value">{Number(item.quantity).toLocaleString('pt-BR', { maximumFractionDigits: 3 })}</span>
-                  <button className="qty-btn" type="button" onClick={() => changeQuantity(item.id, increment)} aria-label={`Aumentar quantidade de ${item.nome}`}>+</button>
+                  <button className="qty-btn" type="button" disabled={pixPending} onClick={() => changeQuantity(item.id, increment)} aria-label={`Aumentar quantidade de ${item.nome}`}>+</button>
                 </div>
               </div>
               <div className="item-controls"><span className="item-total">{currency(Number(item.preco_venda) * item.quantity)}</span></div>
@@ -348,15 +470,39 @@ export default function pdvScreen(props) {
               {[
                 ['money', '💵 Dinheiro'], ['debit', '💳 Débito'], ['credit', '💳 Crédito'],
                 ['pix', '📱 PIX'], ['elo_meal', '🍽️ Elo Refeição'], ['elo_food', '🛒 Elo Alimentação']
-              ].map(([method, label]) => <button className={`payment-btn${paymentMethod === method ? ' selected' : ''}`} type="button" key={method} disabled={savingSale} onClick={() => setPaymentMethod(method)}>{label}</button>)}
+              ].map(([method, label]) => <button className={`payment-btn${paymentMethod === method ? ' selected' : ''}`} type="button" key={method} disabled={savingSale || pixPending} onClick={() => setPaymentMethod(method)}>{label}</button>)}
             </div></div>
-            <p className="pdv-payment-note">A forma é registrada na venda. A cobrança no cartão é feita na maquininha.</p>
+            <p className="pdv-payment-note">{paymentMethod === 'pix' ? 'Para gerar QR dinâmico, use Mercado Pago. O registro manual deve ser usado somente após confirmar o recebimento.' : 'A forma é registrada na venda. A cobrança no cartão é feita na maquininha.'}</p>
+            {paymentMethod === 'pix' && !pixPending && <button className="pdv-pix-start" type="button" disabled={!cart.length || creatingPix || savingSale} onClick={createPixPayment}>{creatingPix ? 'Gerando QR Pix...' : 'Gerar QR Pix Mercado Pago'}</button>}
+            {pixPending && <button className="pdv-pix-resume" type="button" onClick={() => setPixModalOpen(true)}>Ver cobrança Pix pendente de {currency(pixPayment.amount)}</button>}
             {saleError && <p className="pdv-sale-feedback error" role="alert">{saleError}</p>}
             {saleNotice && <p className="pdv-sale-feedback success" role="status">{saleNotice}</p>}
-            <button className="finalize-btn" id="finalizeBtn" type="button" disabled={!cart.length || savingSale} onClick={finalizeSale}>{savingSale ? 'Registrando venda...' : 'Finalizar Venda'}</button>
-            <div className="action-buttons"><button className="action-btn cancel" type="button" disabled={savingSale} onClick={() => { setCart([]); setSaleError(''); setSaleNotice(''); }}>🗑️ Limpar</button><button className="action-btn" type="button" onClick={() => window.location.assign('/dashboard')}>◀ Voltar</button></div>
+            <button className="finalize-btn" id="finalizeBtn" type="button" disabled={!cart.length || savingSale || pixPending} onClick={finalizeSale}>{savingSale ? 'Registrando venda...' : paymentMethod === 'pix' ? 'Registrar PIX já recebido' : 'Finalizar Venda'}</button>
+            <div className="action-buttons"><button className="action-btn cancel" type="button" disabled={savingSale || pixPending} onClick={() => { setCart([]); setSaleError(''); setSaleNotice(''); }}>🗑️ Limpar</button><button className="action-btn" type="button" onClick={() => window.location.assign('/dashboard')}>◀ Voltar</button></div>
           </div>
         </div>
+        </div>
+      )}
+
+      {shift && pixModalOpen && pixPayment && (
+        <div className="pdv-pix-overlay">
+          <section className="pdv-pix-modal" role="dialog" aria-modal="true" aria-labelledby="pixTitle">
+            <button className="pdv-close-modal-dismiss" type="button" aria-label="Ocultar QR Pix" onClick={() => setPixModalOpen(false)}>×</button>
+            <h2 id="pixTitle">Pagamento Pix</h2>
+            <p>Venda {pixPayment.sale_number} · {currency(pixPayment.amount)}</p>
+            {pixPayment.status === 'creating' ? <p role="status">Conectando ao Mercado Pago e preparando a cobrança...</p> : (
+              <>
+                {pixQrImage ? <img className="pdv-pix-qr" src={pixQrImage} alt="QR Code Pix para pagamento" /> : <p role="status">Preparando QR Code...</p>}
+                <label htmlFor="pixCopyCode">Pix copia e cola</label>
+                <textarea id="pixCopyCode" readOnly value={pixPayment.qr_data || ''} />
+                <button className="pdv-pix-copy" type="button" disabled={!pixPayment.qr_data} onClick={copyPixCode}>Copiar código Pix</button>
+                <p className="pdv-pix-wait" role="status">Aguardando confirmação segura do Mercado Pago. Não finalize a venda manualmente.</p>
+                <small>Expira em {new Date(pixPayment.expires_at).toLocaleTimeString('pt-BR')}</small>
+              </>
+            )}
+            {pixPayment.status === 'creating' && <button className="pdv-pix-copy" type="button" disabled={creatingPix} onClick={createPixPayment}>{creatingPix ? 'Tentando novamente...' : 'Tentar recuperar QR'}</button>}
+            <button className="pdv-pix-hide" type="button" onClick={() => setPixModalOpen(false)}>Ocultar e continuar aguardando</button>
+          </section>
         </div>
       )}
 
