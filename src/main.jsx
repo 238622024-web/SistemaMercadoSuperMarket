@@ -510,10 +510,7 @@ function Application() {
 
   const handleLegacySubmit = (event) => {
     const action = event.target.getAttribute('data-legacy-action') || '';
-    if (event.target.id === 'clientForm') {
-      event.preventDefault();
-      window.alert('Cliente pronto para ser salvo quando o banco de dados estiver conectado.');
-    } else if (action.includes('submitAdjustment')) {
+    if (action.includes('submitAdjustment')) {
       event.preventDefault();
       const value = (id) => document.getElementById(id)?.value || '';
       window.alert(`✅ Ajuste realizado com sucesso!\n\nProduto: ${value('adjustProduct')}\nTipo: ${value('adjustType')}\nQuantidade: ${value('adjustQuantity')}\nMotivo: ${value('adjustReason')}`);
@@ -709,3 +706,11 @@ createRoot(document.getElementById('root')).render(
     <Application />
   </BrowserRouter>
 );
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch((error) => {
+      console.error('Não foi possível registrar o service worker do PWA.', error);
+    });
+  });
+}

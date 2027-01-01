@@ -1,0 +1,369 @@
+.cash-control-screen .cash-error,
+.cash-control-screen .cash-notice {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  color: #991b1b;
+  background: #fef2f2;
+  font-size: 13px;
+}
+
+.cash-control-screen .cash-notice {
+  border-color: #bbf7d0;
+  color: #166534;
+  background: #f0fdf4;
+}
+
+.cash-control-screen .cash-shifts-panel {
+  padding: 22px;
+}
+
+.cash-panel-heading,
+.cash-shift-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.cash-panel-heading {
+  margin-bottom: 16px;
+}
+
+.cash-panel-heading h3,
+.cash-shift-head h4 {
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.cash-panel-heading p,
+.cash-shift-head p {
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cash-panel-heading > strong {
+  color: #475569;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.cash-reconciliation {
+  margin-bottom: 14px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  color: #166534;
+  background: #f0fdf4;
+  font-size: 13px;
+}
+
+.cash-reconciliation.mismatch {
+  color: #9a3412;
+  background: #fff7ed;
+}
+
+.cash-shift-list {
+  display: grid;
+  gap: 14px;
+}
+
+.cash-shift-card {
+  padding: 17px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.cash-shift-status {
+  padding: 5px 9px;
+  border-radius: 999px;
+  color: #166534;
+  background: #dcfce7;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cash-shift-status.closed {
+  color: #475569;
+  background: #e2e8f0;
+}
+
+.cash-shift-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.cash-shift-metrics > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 11px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.cash-shift-metrics span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.cash-shift-metrics strong {
+  color: #0f172a;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.cash-shift-metrics .difference.mismatch strong {
+  color: #c2410c;
+}
+
+.cash-shift-details {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
+}
+
+.cash-shift-details summary {
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cash-event-list {
+  display: grid;
+  margin-top: 10px;
+}
+
+.cash-event {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(180px, 1.5fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 12px;
+}
+
+.cash-event time,
+.cash-event div span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.cash-event div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cash-event div strong {
+  color: #334155;
+  overflow-wrap: anywhere;
+}
+
+.cash-event > strong {
+  white-space: nowrap;
+}
+
+.cash-event > strong.in {
+  color: #15803d;
+}
+
+.cash-event > strong.out {
+  color: #b91c1c;
+}
+
+.cash-shift-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.cash-shift-actions .button {
+  height: auto;
+  min-height: 38px;
+}
+
+.cash-control-screen .cash-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 28px 14px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.cash-control-screen .cash-empty strong {
+  color: #334155;
+}
+
+.cash-control-screen .cash-empty .button {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.cash-method-note {
+  margin: 12px 2px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cash-modal-backdrop {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.cash-modal {
+  width: min(100%, 480px);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 22px;
+  border: 1px solid #e2e8f0;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+}
+
+.cash-modal > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cash-modal h2 {
+  margin-top: 4px;
+  color: #0f172a;
+  font-size: 20px;
+}
+
+.cash-modal .cash-eyebrow {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.cash-modal > header button {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  color: #475569;
+  background: #f1f5f9;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.cash-modal p {
+  margin: 9px 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cash-modal form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.cash-modal form label {
+  margin-top: 7px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cash-modal form input,
+.cash-modal form select {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1e293b;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.cash-modal form footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cash-modal form footer .button {
+  height: auto;
+  min-height: 38px;
+}
+
+.cash-modal button:disabled,
+.cash-control-screen .button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media (max-width: 850px) {
+  .cash-shift-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .cash-control-screen .cash-shift-card {
+    padding: 13px;
+  }
+
+  .cash-shift-head {
+    align-items: flex-start;
+  }
+
+  .cash-event {
+    grid-template-columns: 1fr auto;
+  }
+
+  .cash-event time {
+    grid-column: 1 / -1;
+  }
+
+  .cash-shift-actions {
+    flex-direction: column;
+  }
+
+  .cash-shift-actions .button {
+    width: 100%;
+  }
+}
+
+@media print {
+  .cash-control-screen .sidebar,
+  .cash-control-screen .header,
+  .cash-control-screen .toolbar,
+  .cash-control-screen .cash-shift-actions,
+  .cash-control-screen .cash-modal-backdrop {
+    display: none !important;
+  }
+
+  .cash-control-screen .main {
+    width: 100%;
+    margin: 0;
+  }
+}

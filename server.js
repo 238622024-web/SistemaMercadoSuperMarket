@@ -17,7 +17,11 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const FRONTEND_PATH = path.join(__dirname, 'dist');
 const FRONTEND_INDEX = path.join(FRONTEND_PATH, 'index.html');
-const EMAIL_FIELDS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_FROM'];
+const SMTP_BASE_FIELDS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_FROM'];
+const OUTLOOK_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
+const OUTLOOK_SMTP_SCOPE = 'https://outlook.office.com/SMTP.Send offline_access';
+let outlookAccessToken = null;
+let outlookTokenRequest = null;
 
 // ============================================================
 // CONFIGURAÇÃO DO SUPABASE
@@ -134,6 +138,63 @@ function normalizarCategoria(body) {
         throw new Error('A descrição deve ter no máximo 240 caracteres.');
     }
     return { nome, descricao: descricao || null };
+}
+
+function normalizarCliente(body) {
+    const nome = typeof body?.nome === 'string' ? body.nome.trim() : '';
+    const documentoInformado = typeof body?.documento === 'string' ? body.documento.trim() : '';
+    const documento = documentoInformado.replace(/\D/g, '');
+    const telefone = typeof body?.telefone === 'string' ? body.telefone.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const endereco = typeof body?.endereco === 'string' ? body.endereco.trim() : '';
+    const status = body?.status || 'active';
+
+    if (nome.length < 2 || nome.length > 120) {
+        throw new Error('O nome do cliente deve ter entre 2 e 120 caracteres.');
+    }
+    if (documentoInformado && ![11, 14].includes(documento.length)) {
+        throw new Error('CPF/CNPJ deve conter 11 ou 14 dígitos.');
+    }
+    if (telefone.length > 30) {
+        throw new Error('O telefone deve ter no máximo 30 caracteres.');
+    }
+    if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+        throw new Error('Informe um endereço de e-mail válido com até 254 caracteres.');
+    }
+    if (endereco.length > 300) {
+        throw new Error('O endereço deve ter no máximo 300 caracteres.');
+    }
+    if (!['active', 'inactive'].includes(status)) {
+        throw new Error('Selecione um status válido para o cliente.');
+    }
+
+    return {
+        nome,
+        documento: documento || null,
+        telefone: telefone || null,
+        email: email || null,
+        endereco: endereco || null,
+        status
+    };
+}
+
+function responderErroClientes(res, error) {
+    console.error('Erro no gerenciamento de clientes.', error.code || 'unknown');
+    if (error.code === '42P01' || error.code === 'PGRST205') {
+        return res.status(503).json({
+            error: 'A tabela public.clientes não foi encontrada. Execute supabase/customers.sql no Supabase.'
+        });
+    }
+    if (error.code === '23505') {
+        return res.status(409).json({ error: 'Já existe um cliente com esse CPF/CNPJ.' });
+    }
+    if (error.code === '23514' || error.code === '22001') {
+        return res.status(400).json({ error: 'Os dados do cliente são inválidos ou excedem o limite permitido.' });
+    }
+    if (error.code === '42501') {
+        return res.status(403).json({ error: 'O Supabase bloqueou o acesso aos clientes. Confira a chave administrativa do servidor.' });
+    }
+    return res.status(500).json({ error: 'Não foi possível concluir a operação de clientes.' });
 }
 
 function slugCategoria(nome) {
@@ -555,8 +616,81 @@ function responderErroFinanceiro(res, error) {
     return res.status(500).json({ error: 'Não foi possível concluir a operação financeira.' });
 }
 
+function persistirVariavelEnv(nome, valor) {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+
+    const contents = fs.readFileSync(envPath, 'utf8');
+    const quotedValue = JSON.stringify(valor);
+    const assignment = `${nome}=${quotedValue}`;
+    const expression = new RegExp(`^${nome}=.*$`, 'm');
+    const updated = expression.test(contents)
+        ? contents.replace(expression, assignment)
+        : `${contents}${contents && !contents.endsWith('\n') ? '\n' : ''}${assignment}\n`;
+    fs.writeFileSync(envPath, updated, 'utf8');
+}
+
+async function obterTokenOutlook(forcarRenovacao = false) {
+    if (!forcarRenovacao && outlookAccessToken && outlookAccessToken.expiresAt > Date.now() + 60000) {
+        return outlookAccessToken;
+    }
+    if (outlookTokenRequest) return outlookTokenRequest;
+
+    outlookTokenRequest = (async () => {
+        const clientId = process.env.OUTLOOK_CLIENT_ID;
+        const refreshToken = process.env.OUTLOOK_REFRESH_TOKEN;
+        if (!clientId || !refreshToken) {
+            throw new Error('Configure OUTLOOK_CLIENT_ID e OUTLOOK_REFRESH_TOKEN no .env. Execute npm run smtp:authorize para autorizar o Outlook.');
+        }
+
+        const response = await fetch(OUTLOOK_TOKEN_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+                client_id: clientId,
+                grant_type: 'refresh_token',
+                refresh_token: refreshToken,
+                scope: OUTLOOK_SMTP_SCOPE
+            })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.access_token) {
+            const detail = result.error_description || result.error || `HTTP ${response.status}`;
+            throw new Error(`A Microsoft não autorizou o envio SMTP: ${String(detail).slice(0, 300)}`);
+        }
+
+        if (result.refresh_token && result.refresh_token !== refreshToken) {
+            process.env.OUTLOOK_REFRESH_TOKEN = result.refresh_token;
+            try {
+                persistirVariavelEnv('OUTLOOK_REFRESH_TOKEN', result.refresh_token);
+            } catch (error) {
+                console.error('O novo token do Outlook não pôde ser salvo no .env; ele permanece ativo até o servidor reiniciar.', error);
+            }
+        }
+
+        outlookAccessToken = {
+            accessToken: result.access_token,
+            expiresAt: Date.now() + Number(result.expires_in || 3600) * 1000
+        };
+        return outlookAccessToken;
+    })();
+
+    try {
+        return await outlookTokenRequest;
+    } finally {
+        outlookTokenRequest = null;
+    }
+}
+
 function transporterEmail() {
-    const faltando = EMAIL_FIELDS.filter((campo) => !process.env[campo]);
+    const authType = String(process.env.SMTP_AUTH_TYPE || 'password').trim().toLowerCase();
+    if (!['password', 'oauth2'].includes(authType)) {
+        throw new Error('SMTP_AUTH_TYPE deve ser password ou oauth2.');
+    }
+    const requiredFields = authType === 'oauth2'
+        ? [...SMTP_BASE_FIELDS, 'OUTLOOK_CLIENT_ID', 'OUTLOOK_REFRESH_TOKEN']
+        : [...SMTP_BASE_FIELDS, 'SMTP_PASSWORD'];
+    const faltando = requiredFields.filter((campo) => !process.env[campo]);
     if (faltando.length) {
         throw new Error(`Configure no servidor: ${faltando.join(', ')}.`);
     }
@@ -566,15 +700,26 @@ function transporterEmail() {
         throw new Error('SMTP_PORT deve ser uma porta válida.');
     }
 
-    return nodemailer.createTransport({
+    const transporter = nodemailer.createTransport({
         host: process.env.SMTP_HOST,
         port,
         secure: process.env.SMTP_SECURE === 'true',
-        auth: {
-            user: process.env.SMTP_USER,
-            pass: process.env.SMTP_PASSWORD
-        }
+        auth: authType === 'oauth2'
+            ? { type: 'OAuth2', user: process.env.SMTP_USER }
+            : { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
     });
+    if (authType === 'oauth2') {
+        transporter.set('oauth2_provision_cb', (user, renew, callback) => {
+            if (user !== process.env.SMTP_USER) {
+                callback(new Error('A conta solicitada não corresponde ao SMTP_USER configurado.'));
+                return;
+            }
+            obterTokenOutlook(renew)
+                .then((token) => callback(null, token.accessToken, token.expiresAt))
+                .catch((error) => callback(error));
+        });
+    }
+    return transporter;
 }
 
 async function enviarEmailPedido(pedido, fornecedor) {
@@ -641,19 +786,30 @@ async function enviarEmailPedido(pedido, fornecedor) {
     });
 }
 
+function mensagemFalhaEmail(error) {
+    const code = /^[A-Z0-9_]+$/.test(error?.code || '') ? `${error.code}: ` : '';
+    const detail = String(error?.message || 'Falha inesperada no envio SMTP.')
+        .replace(/Bearer\s+\S+/gi, 'Bearer [oculto]')
+        .replace(/\b(access_token|refresh_token|client_secret|SMTP_PASSWORD)\s*[:=]\s*[^&\s]+/gi, '$1=[oculto]')
+        .replace(/\s+/g, ' ')
+        .slice(0, 300);
+    return `${code}${detail}`;
+}
+
 async function registrarResultadoEmail(pedido, fornecedor) {
     try {
         await enviarEmailPedido(pedido, fornecedor);
     } catch (error) {
-        console.error(`Falha ao enviar o pedido ${pedido.numero} para o fornecedor ${fornecedor.id}.`, error);
+        const detail = mensagemFalhaEmail(error);
+        console.error(`Falha ao enviar o pedido ${pedido.numero} para o fornecedor ${fornecedor.id}: ${detail}`);
         const { error: updateError } = await supabaseAdmin
             .from('purchase_orders')
-            .update({ email_status: 'failed', email_error: 'Falha no envio SMTP.' })
+            .update({ email_status: 'failed', email_error: detail })
             .eq('id', pedido.id);
         if (updateError) {
             console.error('Não foi possível registrar a falha de envio do pedido.', updateError);
         }
-        return { sent: false };
+        return { sent: false, error: detail };
     }
 
     const { error } = await supabaseAdmin
@@ -771,6 +927,25 @@ function exigirTurnosConfigurados(req, res, next) {
 
 function responderErroTurnos(res, error) {
     console.error('Erro no controle de turnos do PDV.', error);
+    if (
+        ['42P01', 'PGRST200', 'PGRST205'].includes(error.code)
+        && /pdv_sales/i.test(String(error.message || ''))
+    ) {
+        return res.status(503).json({
+            error: 'O histórico de vendas do caixa ainda não foi configurado. Execute supabase/pdv-sales.sql no SQL Editor do Supabase.'
+        });
+    }
+    if (
+        ['42P01', 'PGRST200', 'PGRST202', 'PGRST205'].includes(error.code)
+        && /pdv_cash_movements|record_pdv_cash_movement/i.test(String(error.message || ''))
+    ) {
+        return res.status(503).json({
+            error: 'O histórico de entradas e sangrias ainda não foi configurado. Execute supabase/pdv-cash-management.sql no SQL Editor do Supabase.'
+        });
+    }
+    if (error.code === 'P0001') {
+        return res.status(409).json({ error: error.message || 'A operação de caixa não pode ser concluída.' });
+    }
     if (error.code === '42P01' || error.code === 'PGRST205') {
         return res.status(503).json({
             error: 'A tabela public.pdv_shifts não existe. Execute supabase/pdv-shifts.sql no SQL Editor do Supabase.'
@@ -912,10 +1087,108 @@ app.patch(
     }
 );
 
+app.get(
+    '/api/pdv/cash-control',
+    exigirSupabase,
+    exigirUsuario,
+    exigirAcessoPdv,
+    exigirTurnosConfigurados,
+    async (req, res) => {
+        const dateValue = typeof req.query.date === 'string' ? req.query.date : '';
+        const dateParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateValue);
+        if (!dateParts) {
+            return res.status(400).json({ error: 'Informe uma data válida para consultar os caixas.' });
+        }
+        const year = Number(dateParts[1]);
+        const month = Number(dateParts[2]);
+        const day = Number(dateParts[3]);
+        const start = new Date(year, month - 1, day);
+        if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== day) {
+            return res.status(400).json({ error: 'Informe uma data válida para consultar os caixas.' });
+        }
+        const end = new Date(start);
+        end.setDate(end.getDate() + 1);
+
+        try {
+            let query = supabaseAdmin.from('pdv_shifts')
+                .select('id,register_number,operator_id,operator_name,operator_role,opened_at,closed_at,opening_cash,closing_cash,pdv_sales(id,sale_number,payment_method,total,status,created_at),pdv_cash_movements(id,movement_type,amount,description,performed_by,created_at)')
+                .gte('opened_at', start.toISOString())
+                .lt('opened_at', end.toISOString())
+                .order('opened_at', { ascending: false });
+            if (req.userProfile.role !== 'admin') {
+                query = query.eq('operator_id', req.authUser.id);
+            }
+
+            const { data, error } = await query;
+            if (error) return responderErroTurnos(res, error);
+            return res.json({
+                data: (data || []).map((shift) => ({
+                    ...shift,
+                    can_manage: shift.operator_id === req.authUser.id
+                }))
+            });
+        } catch (error) {
+            return responderErroTurnos(res, error);
+        }
+    }
+);
+
+app.post(
+    '/api/pdv/shifts/:id/movements',
+    exigirSupabase,
+    exigirUsuario,
+    exigirAcessoPdv,
+    exigirTurnosConfigurados,
+    async (req, res) => {
+        const shiftId = req.params.id;
+        const movementType = req.body?.movement_type;
+        const amount = req.body?.amount;
+        const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+        const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+        if (!uuidPattern.test(shiftId)) {
+            return res.status(400).json({ error: 'Identificador de turno inválido.' });
+        }
+        if (!['in', 'out'].includes(movementType) || !valorDeCaixaValido(amount) || amount <= 0) {
+            return res.status(400).json({ error: 'Informe o tipo de movimentação e um valor válido maior que zero.' });
+        }
+        if (description.length < 3 || description.length > 200) {
+            return res.status(400).json({ error: 'A descrição deve ter entre 3 e 200 caracteres.' });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin.rpc('record_pdv_cash_movement', {
+                p_shift_id: shiftId,
+                p_movement_type: movementType,
+                p_amount: amount,
+                p_description: description,
+                p_performed_by: req.authUser.id
+            });
+            if (error) return responderErroTurnos(res, error);
+            return res.status(201).json({ data });
+        } catch (error) {
+            return responderErroTurnos(res, error);
+        }
+    }
+);
+
 function responderErroVendas(res, error) {
     console.error('Erro ao registrar ou consultar vendas do PDV.', error);
     if (error.code === 'P0001') {
         return res.status(409).json({ error: error.message || 'A venda não pode ser concluída.' });
+    }
+    if (
+        ['42P01', 'PGRST200', 'PGRST202', 'PGRST205'].includes(error.code)
+        && /pdv_sale_reversals|reverse_pdv_sale|confirm_pdv_sale_refund/i.test(String(error.message || ''))
+    ) {
+        return res.status(503).json({
+            error: 'O cancelamento e a devolução ainda não foram configurados. Execute supabase/pdv-sale-reversals.sql no SQL Editor do Supabase.'
+        });
+    }
+    if (error.code === '23514' && /pdv_sales_status_check/i.test(String(error.message || ''))) {
+        return res.status(503).json({
+            error: 'O cancelamento e a devolução ainda não foram configurados. Execute supabase/pdv-sale-reversals.sql no SQL Editor do Supabase.'
+        });
     }
     if (error.code === '22P02' || error.code === '23514' || error.code === '23503') {
         return res.status(400).json({ error: 'Os dados da venda são inválidos.' });
@@ -938,12 +1211,21 @@ app.get(
     exigirAcessoPdv,
     exigirBancoAdministrativo,
     async (req, res) => {
+        const offset = Number(req.query.offset || 0);
+        const from = req.query.from ? new Date(String(req.query.from)) : null;
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000000
+            || (from && Number.isNaN(from.getTime()))) {
+            return res.status(400).json({ error: 'Os filtros de consulta das vendas são inválidos.' });
+        }
+
         try {
             let query = supabaseAdmin
                 .from('pdv_sales')
-                .select('id,sale_number,shift_id,operator_id,operator_name,register_number,payment_method,total,status,created_at,pdv_sale_items(id,product_id,product_name,quantity,unit_price,line_total)')
+                .select('id,sale_number,shift_id,operator_id,operator_name,register_number,payment_method,total,status,created_at,pdv_sale_items(id,product_id,product_name,quantity,unit_price,line_total),pdv_sale_reversals(id,operation,reason,refund_amount,refund_method,refund_status,performed_by,confirmed_by,created_at,confirmed_at)')
                 .order('created_at', { ascending: false })
-                .limit(200);
+                .range(offset, offset + 199);
+
+            if (from) query = query.gte('created_at', from.toISOString());
 
             if (req.userProfile.role !== 'admin') {
                 query = query.eq('operator_id', req.authUser.id);
@@ -992,6 +1274,63 @@ app.post(
             });
             if (error) return responderErroVendas(res, error);
             return res.status(201).json({ data });
+        } catch (error) {
+            return responderErroVendas(res, error);
+        }
+    }
+);
+
+app.post(
+    '/api/pdv/sales/:id/reverse',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const saleId = Number(req.params.id);
+        const operation = req.body?.operation;
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (!Number.isSafeInteger(saleId) || saleId <= 0) {
+            return res.status(400).json({ error: 'Identificador de venda inválido.' });
+        }
+        if (!['cancelled', 'returned'].includes(operation) || reason.length < 3 || reason.length > 500) {
+            return res.status(400).json({ error: 'Selecione uma operação e informe um motivo entre 3 e 500 caracteres.' });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin.rpc('reverse_pdv_sale', {
+                p_sale_id: saleId,
+                p_operation: operation,
+                p_reason: reason,
+                p_performed_by: req.authUser.id
+            });
+            if (error) return responderErroVendas(res, error);
+            return res.json({ data });
+        } catch (error) {
+            return responderErroVendas(res, error);
+        }
+    }
+);
+
+app.patch(
+    '/api/pdv/sales/:id/refund',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const saleId = Number(req.params.id);
+        if (!Number.isSafeInteger(saleId) || saleId <= 0) {
+            return res.status(400).json({ error: 'Identificador de venda inválido.' });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin.rpc('confirm_pdv_sale_refund', {
+                p_sale_id: saleId,
+                p_confirmed_by: req.authUser.id
+            });
+            if (error) return responderErroVendas(res, error);
+            return res.json({ data });
         } catch (error) {
             return responderErroVendas(res, error);
         }
@@ -1333,6 +1672,92 @@ app.patch(
     }
 );
 
+app.get(
+    '/api/customers',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const offset = Number(req.query.offset || 0);
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000000) {
+            return res.status(400).json({ error: 'O deslocamento da consulta de clientes é inválido.' });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin
+                .from('clientes')
+                .select('*')
+                .order('nome', { ascending: true })
+                .range(offset, offset + 499);
+            if (error) return responderErroClientes(res, error);
+            return res.json({ data: data || [] });
+        } catch (error) {
+            return responderErroClientes(res, error);
+        }
+    }
+);
+
+app.post(
+    '/api/customers',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        let cliente;
+        try {
+            cliente = normalizarCliente(req.body);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin
+                .from('clientes')
+                .insert({ ...cliente, created_by: req.authUser.id })
+                .select('*')
+                .single();
+            if (error) return responderErroClientes(res, error);
+            return res.status(201).json({ data });
+        } catch (error) {
+            return responderErroClientes(res, error);
+        }
+    }
+);
+
+app.patch(
+    '/api/customers/:id/status',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const id = Number(req.params.id);
+        const status = req.body?.status;
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'Identificador de cliente inválido.' });
+        }
+        if (!['active', 'inactive'].includes(status)) {
+            return res.status(400).json({ error: 'Informe um status válido para o cliente.' });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin
+                .from('clientes')
+                .update({ status, updated_at: new Date().toISOString() })
+                .eq('id', id)
+                .select('*')
+                .maybeSingle();
+            if (error) return responderErroClientes(res, error);
+            if (!data) return res.status(404).json({ error: 'Cliente não encontrado.' });
+            return res.json({ data });
+        } catch (error) {
+            return responderErroClientes(res, error);
+        }
+    }
+);
+
 // ============================================================
 // CATEGORIAS DE PRODUTOS
 // ============================================================
@@ -1496,6 +1921,11 @@ app.delete(
 // ============================================================
 
 app.get('/api/products', exigirSupabase, exigirUsuario, exigirPapel('admin', 'cashier', 'product_clerk', 'cashier_product'), async (req, res) => {
+    const offset = Number(req.query.offset || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000000) {
+        return res.status(400).json({ error: 'O deslocamento da consulta de produtos é inválido.' });
+    }
+
     try {
         let consulta = supabase
             .from('produtos')
@@ -1524,7 +1954,7 @@ app.get('/api/products', exigirSupabase, exigirUsuario, exigirPapel('admin', 'ca
             );
         }
 
-        const { data, error } = await consulta.limit(500);
+        const { data, error } = await consulta.range(offset, offset + 499);
 
         if (error) {
             return responderErroSupabase(res, error);
@@ -2292,7 +2722,7 @@ app.post(
             const envio = await registrarResultadoEmail(pedido, fornecedor);
             if (!envio.sent) {
                 return res.status(502).json({
-                    error: `O pedido ${pedido.numero} foi salvo, mas o e-mail não foi enviado. Confira o SMTP e tente reenviar pela tela de Pedidos de Compra.`,
+                    error: `O pedido ${pedido.numero} foi salvo, mas o e-mail não foi enviado. ${envio.error}`,
                     data: { ...pedido, fornecedor, email_status: 'failed' }
                 });
             }
@@ -2342,7 +2772,7 @@ app.post(
             const envio = await registrarResultadoEmail(pedido, fornecedor);
             if (!envio.sent) {
                 return res.status(502).json({
-                    error: 'O pedido permanece salvo, mas não foi possível enviar o e-mail. Confira a configuração SMTP e tente novamente.'
+                    error: `O pedido permanece salvo, mas não foi possível enviar o e-mail. ${envio.error}`
                 });
             }
             return res.json({

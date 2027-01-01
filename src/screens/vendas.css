@@ -8,6 +8,164 @@
   line-height: 1.5;
 }
 
+.sales-action-notice {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 13px;
+}
+
+.sale-status-cancelled {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.sale-status-returned {
+  color: #9a3412;
+  background: #ffedd5;
+}
+
+.sale-refund-status,
+.sale-reversal-reason {
+  display: block;
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.sale-refund-status.pending {
+  color: #9a3412;
+  font-weight: 700;
+}
+
+.sale-refund-status.completed {
+  color: #166534;
+  font-weight: 700;
+}
+
+.sale-row-actions {
+  min-width: 150px;
+}
+
+.sale-reversal-actions {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.sale-reversal-actions button,
+.sale-confirm-refund {
+  padding: 7px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #334155;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sale-reversal-actions button:hover:not(:disabled),
+.sale-confirm-refund:hover:not(:disabled) {
+  background: #f8fafc;
+}
+
+.sale-confirm-refund {
+  margin-top: 8px;
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.sale-confirm-refund:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.sale-reversal-overlay {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.sale-reversal-dialog {
+  width: min(100%, 520px);
+  max-height: min(90vh, 720px);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.25);
+}
+
+.sale-reversal-dialog h2 {
+  margin: 0 0 12px;
+  color: #0f172a;
+  font-size: 20px;
+}
+
+.sale-reversal-dialog > p {
+  margin: 0 0 12px;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.sale-reversal-dialog form {
+  margin-top: 18px;
+}
+
+.sale-reversal-dialog label {
+  display: block;
+  margin-bottom: 7px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.sale-reversal-dialog textarea {
+  width: 100%;
+  min-height: 110px;
+  padding: 10px 12px;
+  resize: vertical;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1e293b;
+  font: inherit;
+  font-size: 13px;
+}
+
+.sale-reversal-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.sale-reversal-dialog-actions button {
+  padding: 10px 13px;
+  font-size: 12px;
+}
+
+.sale-reversal-dialog-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.sale-reversal-submit {
+  background: #0f766e;
+  color: #fff;
+}
+
 .sale-items-details {
   position: relative;
 }

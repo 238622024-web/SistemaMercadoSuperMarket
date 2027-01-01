@@ -16,6 +16,18 @@ antes para gerar o frontend.
 As credenciais do Supabase continuam sendo lidas pelo backend a partir do
 arquivo `.env`; nunca configure a chave secreta no frontend.
 
+## Instalação como PWA
+
+O sistema pode ser instalado como aplicativo pelo navegador quando servido por
+HTTPS (ou em `localhost`). Para testar a versão de produção localmente, execute
+`npm start` e abra `http://localhost:3000`. No Chrome ou Edge, use a opção
+**Instalar Sistema SuperMarket** no menu do navegador.
+
+O PWA exige conexão com o servidor e com o Supabase para operar; o modo offline
+não está habilitado para vendas ou consultas. A tela offline informa quando não
+houver conexão. Em desenvolvimento com `npm run dev`, o service worker não é
+registrado para evitar interferência no recarregamento do Vite.
+
 ## Fornecedores e pedidos de compra
 
 Antes de usar **Fornecedores** e **Contas a Pagar**, execute
@@ -31,10 +43,32 @@ despesa para cada novo pedido. O vencimento é calculado com o prazo de pagament
 do fornecedor; despesas manuais podem ser cadastradas e marcadas como pagas na
 tela **Contas a Pagar**.
 
-Para enviar pedidos por e-mail, configure `SMTP_HOST`, `SMTP_PORT`,
-`SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env`. Se o SMTP
-não estiver configurado ou o envio falhar, o pedido permanece salvo e pode ser
-reenviado em **Pedidos de Compra** depois de corrigir a configuração.
+Para outros provedores SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
+`SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env` (o modo padrão é
+`SMTP_AUTH_TYPE=password`).
+
+### Outlook pessoal (Hotmail/Outlook/Live)
+
+O Outlook.com exige OAuth2; uma senha comum da conta não é aceita como
+autenticação SMTP. Configure uma aplicação Microsoft para contas pessoais:
+
+1. Em **Microsoft Entra > App registrations**, crie um registro que aceite
+   contas Microsoft pessoais e copie o **Application (client) ID**.
+2. Em **Authentication**, habilite o fluxo de cliente público. Em
+   **API permissions**, adicione a permissão delegada
+   **Office 365 Exchange Online > SMTP.Send**.
+3. No `.env`, use `SMTP_AUTH_TYPE=oauth2`, `SMTP_HOST=smtp-mail.outlook.com`,
+   `SMTP_PORT=587`, `SMTP_SECURE=false`, e defina `SMTP_USER` e `SMTP_FROM`
+   como o endereço da conta Outlook. Informe o `OUTLOOK_CLIENT_ID` copiado.
+4. No terminal, na pasta do projeto, execute `npm run smtp:authorize`. Siga o
+   link e o código temporário exibidos para entrar na sua conta Microsoft. O
+   script salva o token de renovação diretamente no `.env` sem mostrá-lo.
+5. Reinicie o backend antes de reenviar o pedido.
+
+Mantenha `.env` privado e nunca envie senha ou token por chat. Se a autorização
+ou o SMTP falhar, o pedido continua salvo e pode ser reenviado em **Pedidos de
+Compra** depois de corrigir a configuração. Evite reenviar um pedido já recebido,
+a menos que queira enviar outra cópia ao fornecedor.
 
 ## Controle de estoque
 
@@ -52,6 +86,44 @@ sem vínculo por ID ainda podem ser recebidos quando o código do item coincide
 exatamente com o código ou código de barras de um produto. Se não houver
 correspondência, o recebimento é bloqueado sem alterar o pedido nem o estoque;
 vincule o item ao produto correto antes de tentar novamente.
+
+## PDV e dashboard
+
+O histórico de vendas do PDV, o dashboard, a página Análise e os Relatórios de
+Vendas dependem das tabelas `public.pdv_sales` e `public.pdv_sale_items`. No SQL
+Editor do Supabase, aplique os scripts nesta ordem:
+
+1. `suppliers-purchase-orders.sql`, necessário para as tabelas usadas pelo
+   controle de estoque;
+2. `stock-management.sql`, depois de existir `public.produtos`;
+3. `pdv-shifts.sql`, que cria os turnos dos caixas;
+4. `pdv-sales.sql`, que cria as vendas e a função transacional do PDV;
+5. `pdv-cash-management.sql`, para registrar entradas e sangrias vinculadas a
+   turnos abertos;
+6. `pdv-sale-reversals.sql`, para permitir cancelamentos e devoluções totais.
+
+Configure `SUPABASE_SERVICE_ROLE_KEY` no backend e confirme que `SUPABASE_URL`
+aponta para o mesmo projeto Supabase onde os scripts foram executados. Depois,
+reinicie o servidor e atualize o dashboard.
+
+Somente administradores podem cancelar ou devolver uma venda inteira. O estoque
+é reposto e o motivo fica registrado numa única transação. O sistema não envia
+dinheiro ao cliente: o reembolso fica pendente até que o administrador o faça
+fora do sistema, pelo meio original, e confirme a operação no histórico de vendas.
+
+**Controle de Caixa** usa os turnos e vendas do PDV; entradas e sangrias exigem
+`pdv-cash-management.sql`. O dinheiro esperado é calculado com o fundo inicial,
+vendas em dinheiro e movimentações registradas. **Fluxo de Caixa** mostra vendas
+registradas e despesas marcadas como pagas, sem prever vendas futuras nem mostrar
+um saldo bancário. A tela não confirma liquidação de PIX/cartão.
+
+## Cadastro de clientes
+
+Antes de cadastrar ou listar clientes, execute
+[`customers.sql`](./supabase/customers.sql) no SQL Editor do Supabase. O acesso
+à tabela é feito pela API do servidor e restrito a administradores; mantenha
+`SUPABASE_SERVICE_ROLE_KEY` somente no backend. CPF/CNPJ é armazenado somente
+com dígitos e não pode se repetir.
 
 ## Imagens de produtos
 

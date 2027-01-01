@@ -1,0 +1,142 @@
+.cash-flow-screen .flow-updated {
+  margin: -5px 0 14px;
+  color: #64748b;
+  font-size: 12px;
+  text-align: right;
+}
+
+.cash-flow-screen .flow-error {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  color: #991b1b;
+  background: #fef2f2;
+  font-size: 13px;
+}
+
+.cash-flow-screen .flow-overdue {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid #fed7aa;
+  border-radius: 9px;
+  color: #9a3412;
+  background: #fff7ed;
+  font-size: 13px;
+}
+
+.cash-flow-screen .stat .value.negative {
+  color: #b91c1c;
+}
+
+.cash-flow-screen .flow-chart .bar.is-zero {
+  min-height: 0;
+}
+
+.cash-flow-screen .flow-expense-list {
+  display: grid;
+}
+
+.cash-flow-screen .flow-expense {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 12px;
+}
+
+.cash-flow-screen .flow-expense > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.cash-flow-screen .flow-expense > div strong {
+  color: #334155;
+  overflow-wrap: anywhere;
+}
+
+.cash-flow-screen .flow-expense span {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.cash-flow-screen .flow-expense > strong {
+  color: #b91c1c;
+  white-space: nowrap;
+}
+
+.cash-flow-screen .flow-empty {
+  padding: 22px 10px;
+  color: #64748b;
+  font-size: 13px;
+  text-align: center;
+}
+
+.cash-flow-screen .flow-activity-panel {
+  margin-top: 16px;
+  padding: 22px;
+}
+
+.cash-flow-screen .flow-activity-heading {
+  margin-bottom: 15px;
+}
+
+.cash-flow-screen .flow-activity-heading h3 {
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.cash-flow-screen .flow-activity-table {
+  min-width: 720px;
+}
+
+.cash-flow-screen .flow-activity-table .flow-in {
+  color: #15803d;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cash-flow-screen .flow-activity-table .flow-out {
+  color: #b91c1c;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.cash-flow-screen .flow-more {
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.cash-flow-screen .flow-disclaimer {
+  margin-top: 14px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.cash-flow-screen .button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+@media print {
+  .cash-flow-screen .sidebar,
+  .cash-flow-screen .header,
+  .cash-flow-screen .toolbar,
+  .cash-flow-screen .crumb {
+    display: none !important;
+  }
+
+  .cash-flow-screen .main {
+    width: 100%;
+    margin: 0;
+  }
+
+  .cash-flow-screen .content {
+    max-width: none;
+    padding: 0;
+  }
+}

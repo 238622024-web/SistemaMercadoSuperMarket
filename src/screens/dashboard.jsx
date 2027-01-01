@@ -1,316 +1,337 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { authorizedFetch } from '../auth.js';
 import pageCss from '../../ProjetoSuperMarket/dashboard/style.css?inline';
 import dashboardCss from './dashboard.css?inline';
-import sidebarCss from "../../ProjetoSuperMarket/sidebar.css?inline";
-import Sidebar from "../Sidebar.jsx";
+import sidebarCss from '../../ProjetoSuperMarket/sidebar.css?inline';
+import Sidebar from '../Sidebar.jsx';
 
-const recentSales = [
-  { id: 'V-1048', customer: 'Mariana Costa', products: 'Arroz, feijão e óleo', time: '14:32', total: 'R$ 186,40', payment: 'Pix', status: 'Concluída' },
-  { id: 'V-1047', customer: 'Carlos Oliveira', products: 'Leite e pão de forma', time: '14:18', total: 'R$ 42,90', payment: 'Débito', status: 'Concluída' },
-  { id: 'V-1046', customer: 'Ana Souza', products: 'Hortifruti (6 itens)', time: '13:56', total: 'R$ 93,75', payment: 'Crédito', status: 'Concluída' },
-  { id: 'V-1045', customer: 'João Santos', products: 'Limpeza (4 itens)', time: '13:41', total: 'R$ 78,20', payment: 'Dinheiro', status: 'Concluída' }
-];
+const SALES_PAGE_SIZE = 200;
+const PRODUCTS_PAGE_SIZE = 500;
 
-const bestSellingProducts = [
-  { name: 'Arroz Integral 1kg', category: 'Alimentos', quantity: 86, revenue: 'R$ 1.290,00' },
-  { name: 'Feijão Carioca 1kg', category: 'Alimentos', quantity: 72, revenue: 'R$ 936,00' },
-  { name: 'Leite Integral 1L', category: 'Laticínios', quantity: 64, revenue: 'R$ 384,00' },
-  { name: 'Óleo de Soja 900ml', category: 'Alimentos', quantity: 51, revenue: 'R$ 459,00' }
-];
+const paymentLabels = {
+  money: 'Dinheiro',
+  debit: 'Débito',
+  credit: 'Crédito',
+  pix: 'PIX',
+  elo_meal: 'Elo Refeição',
+  elo_food: 'Elo Alimentação'
+};
+const saleStatusLabels = {
+  completed: 'Concluída',
+  cancelled: 'Cancelada',
+  returned: 'Devolvida'
+};
 
-const weeklySales = [
-  { day: 'Seg', x: 48, y: 135 },
-  { day: 'Ter', x: 152, y: 105 },
-  { day: 'Qua', x: 256, y: 119 },
-  { day: 'Qui', x: 360, y: 70 },
-  { day: 'Sex', x: 464, y: 88 },
-  { day: 'Sáb', x: 568, y: 42 },
-  { day: 'Dom', x: 672, y: 58 }
-];
+const currency = (value) => Number(value || 0).toLocaleString('pt-BR', {
+  style: 'currency',
+  currency: 'BRL'
+});
 
-export default function dashboardScreen(props) {
+const dateKey = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+async function fetchPage(url) {
+  const response = await authorizedFetch(url);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Não foi possível carregar os dados do dashboard.');
+  return result.data || [];
+}
+
+async function fetchDashboardSales(from) {
+  const sales = [];
+  let offset = 0;
+  while (true) {
+    const query = new URLSearchParams({
+      from: from.toISOString(),
+      offset: String(offset)
+    });
+    const page = await fetchPage(`/api/pdv/sales?${query}`);
+    sales.push(...page);
+    if (page.length < SALES_PAGE_SIZE) return sales;
+    offset += SALES_PAGE_SIZE;
+  }
+}
+
+async function fetchDashboardProducts() {
+  const products = [];
+  let offset = 0;
+  while (true) {
+    const page = await fetchPage(`/api/products?offset=${offset}`);
+    products.push(...page);
+    if (page.length < PRODUCTS_PAGE_SIZE) return products;
+    offset += PRODUCTS_PAGE_SIZE;
+  }
+}
+
+function dashboardRange() {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const weekStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  return new Date(Math.min(monthStart.getTime(), weekStart.getTime()));
+}
+
+export default function DashboardScreen() {
+  const [sales, setSales] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [updatedAt, setUpdatedAt] = useState(null);
+  const dataReady = Boolean(updatedAt);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const from = dashboardRange();
+      const [loadedSales, loadedProducts] = await Promise.all([
+        fetchDashboardSales(from),
+        fetchDashboardProducts()
+      ]);
+      setSales(loadedSales);
+      setProducts(loadedProducts);
+      setUpdatedAt(new Date());
+    } catch (failure) {
+      setError(failure.message || 'Não foi possível carregar o dashboard.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  const now = new Date();
+  const todayKey = dateKey(now);
+  const monthKey = todayKey.slice(0, 7);
+  const todaySales = useMemo(
+    () => sales.filter((sale) => sale.status === 'completed' && dateKey(new Date(sale.created_at)) === todayKey),
+    [sales, todayKey]
+  );
+  const monthSales = useMemo(
+    () => sales.filter((sale) => sale.status === 'completed' && dateKey(new Date(sale.created_at)).startsWith(monthKey)),
+    [sales, monthKey]
+  );
+  const weeklySales = useMemo(() => {
+    const days = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + index);
+      return { key: dateKey(date), label: date.toLocaleDateString('pt-BR', { weekday: 'short' }), total: 0 };
+    });
+    const totalsByDate = new Map(days.map((day) => [day.key, day]));
+    sales.forEach((sale) => {
+      if (sale.status !== 'completed') return;
+      const day = totalsByDate.get(dateKey(new Date(sale.created_at)));
+      if (day) day.total += Number(sale.total || 0);
+    });
+    const maxTotal = Math.max(1, ...days.map((day) => day.total));
+    return days.map((day, index) => ({
+      ...day,
+      x: 48 + (index * 624) / 6,
+      y: 162 - (day.total / maxTotal) * 138
+    }));
+  }, [sales, todayKey]);
+  const productTotals = useMemo(() => {
+    const productsById = new Map(products.map((product) => [String(product.id), product]));
+    const totals = new Map();
+    monthSales.forEach((sale) => {
+      (sale.pdv_sale_items || []).forEach((item) => {
+        const key = String(item.product_id);
+        const current = totals.get(key) || {
+          name: item.product_name,
+          category: productsById.get(key)?.categoria || 'Sem categoria',
+          quantity: 0,
+          revenue: 0
+        };
+        current.quantity += Number(item.quantity || 0);
+        current.revenue += Number(item.line_total || 0);
+        totals.set(key, current);
+      });
+    });
+    return [...totals.values()].sort((left, right) => right.quantity - left.quantity).slice(0, 5);
+  }, [monthSales, products]);
+  const stockAlerts = useMemo(() => {
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const alerts = [];
+    products.forEach((product) => {
+      const stock = Number(product.estoque_atual || 0);
+      const minimum = Number(product.estoque_minimo || 0);
+      if (minimum > 0 && stock <= minimum) {
+        alerts.push({
+          type: stock <= 0 ? 'danger' : 'warning',
+          title: stock <= 0 ? 'Estoque zerado' : 'Estoque baixo',
+          product: product.nome,
+          detail: `${stock.toLocaleString('pt-BR')} ${product.unidade || 'un.'} disponíveis`,
+          priority: stock <= 0 ? 0 : 2
+        });
+      }
+
+      if (stock > 0 && product.data_validade) {
+        const expiry = new Date(`${product.data_validade}T00:00:00`);
+        if (!Number.isNaN(expiry.getTime())) {
+          const daysUntilExpiry = Math.ceil((expiry - today) / 86400000);
+          if (daysUntilExpiry <= 30) {
+            alerts.push({
+              type: daysUntilExpiry <= 0 ? 'danger' : 'info',
+              title: daysUntilExpiry <= 0 ? 'Produto vencido' : 'Validade próxima',
+              product: product.nome,
+              detail: daysUntilExpiry <= 0 ? 'Verifique o produto no estoque' : `Vence em ${daysUntilExpiry} dias`,
+              priority: daysUntilExpiry <= 0 ? 1 : 3
+            });
+          }
+        }
+      }
+    });
+    return alerts.sort((left, right) => left.priority - right.priority).slice(0, 5);
+  }, [products, todayKey]);
+
+  const totalStock = products.reduce((sum, product) => sum + Number(product.estoque_atual || 0), 0);
+  const todayRevenue = todaySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+  const monthRevenue = monthSales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
+  const weekRevenue = weeklySales.reduce((sum, day) => sum + day.total, 0);
+  const chartMax = Math.max(1, ...weeklySales.map((day) => day.total));
+  const chartLabels = [1, 0.66, 0.33, 0].map((fraction) => currency(chartMax * fraction));
+
   return <><style>{pageCss}</style><style>{dashboardCss}</style><style>{sidebarCss}</style><div className="legacy-screen dashboard-screen">
     <div className="app-container">
-      
       <Sidebar />
-
-      
       <div className="sidebar-overlay" id="sidebarOverlay" data-legacy-action="toggleMobileSidebar()"></div>
-
-      
       <main className="main-content" id="mainContent">
-        
         <header className="header">
           <div className="header-left">
-            <button className="menu-toggle" data-legacy-action="toggleSidebar()">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"></path>
-              </svg>
+            <button className="menu-toggle" data-legacy-action="toggleSidebar()" aria-label="Abrir menu">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z" /></svg>
             </button>
             <h1 className="header-title">Dashboard</h1>
           </div>
           <div className="header-right">
-            <div className="search-box">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path>
-              </svg>
-              <input type="text" placeholder="Pesquisar..." />
-            </div>
-            <button className="header-icon-btn">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"></path>
-              </svg>
-              <span className="notification-badge"></span>
-            </button>
-            <button className="header-icon-btn">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"></path>
-              </svg>
+            {updatedAt && <span className="dashboard-updated">Atualizado às {updatedAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>}
+            <button className="dashboard-refresh" type="button" onClick={() => void loadDashboard()} disabled={loading}>
+              {loading ? 'Carregando…' : 'Atualizar'}
             </button>
           </div>
         </header>
 
-        
         <div className="page-content">
-          
           <div className="page-header">
-            <div className="page-breadcrumb">
-              <span>Dashboard</span>
-              <span className="breadcrumb-separator">›</span>
-              <span>Início</span>
-            </div>
+            <div className="page-breadcrumb"><span>Dashboard</span><span className="breadcrumb-separator">›</span><span>Início</span></div>
             <h2 className="header-title">Visão Geral</h2>
-            <p className="page-subtitle">
-              Acompanhe as principais métricas do seu negócio em tempo real
-            </p>
-            <div className="demo-notice" role="note">
-              <span className="demo-notice-dot" aria-hidden="true"></span>
-              Modo demonstração: os valores e registros exibidos são simulados.
-            </div>
+            <p className="page-subtitle">Acompanhe as vendas e o estoque cadastrados no sistema.</p>
           </div>
 
-          
+          {error && <div className="dashboard-error" role="alert">{error}</div>}
+
           <div className="stats-grid">
             <div className="stat-card">
-              <div className="stat-header">
-                <div className="stat-icon blue">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2zM1 2v2h2l3.6 7.59-1.35 2.45c-.16.28-.25.61-.25.96 0 1.1.9 2 2 2h12v-2H7.42c-.14 0-.25-.11-.25-.25l.03-.12.9-1.63h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49c.08-.14.12-.31.12-.48 0-.55-.45-1-1-1H5.21l-.94-2H1zm16 16c-1.1 0-1.99.9-1.99 2s.89 2 1.99 2 2-.9 2-2-.9-2-2-2z"></path>
-                  </svg>
-                </div>
-                <div className="stat-trend up">
-                  <span>↑ 15% <small>vs. ontem</small></span>
-                </div>
-              </div>
-              <div className="stat-value">R$ 1.248,50</div>
-              <div className="stat-label">Vendas do Dia</div>
+              <div className="stat-header"><div className="stat-icon blue" aria-hidden="true">R$</div></div>
+              <div className="stat-value">{loading || !dataReady ? '—' : currency(todayRevenue)}</div>
+              <div className="stat-label">Vendas de hoje</div>
+              <div className="stat-detail">{loading ? 'Carregando dados…' : dataReady ? `${todaySales.length} vendas concluídas` : 'Dados indisponíveis'}</div>
             </div>
-
             <div className="stat-card">
-              <div className="stat-header">
-                <div className="stat-icon green">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"></path>
-                  </svg>
-                </div>
-                <div className="stat-trend up">
-                  <span>↑ 23% <small>vs. mês anterior</small></span>
-                </div>
-              </div>
-              <div className="stat-value">R$ 28.640,90</div>
-              <div className="stat-label">Receita do Mês</div>
+              <div className="stat-header"><div className="stat-icon green" aria-hidden="true">M</div></div>
+              <div className="stat-value">{loading || !dataReady ? '—' : currency(monthRevenue)}</div>
+              <div className="stat-label">Faturamento do mês</div>
+              <div className="stat-detail">{loading ? 'Carregando dados…' : dataReady ? `${monthSales.length} vendas concluídas` : 'Dados indisponíveis'}</div>
             </div>
-
             <div className="stat-card">
-              <div className="stat-header">
-                <div className="stat-icon purple">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M20 6h-2.18c.11-.31.18-.65.18-1 0-1.66-1.34-3-3-3-1.05 0-1.96.54-2.5 1.35l-.5.67-.5-.68C10.96 2.54 10.05 2 9 2 7.34 2 6 3.34 6 5c0 .35.07.69.18 1H4c-1.11 0-1.99.89-1.99 2L2 19c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-5-2c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zM9 4c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm11 15H4v-2h16v2zm0-5H4V8h5.08L7 10.83 8.62 12 11 8.76l1-1.36 1 1.36L15.38 12 17 10.83 14.92 8H20v6z"></path>
-                  </svg>
-                </div>
-                <div className="stat-trend down">
-                  <span>312 itens</span>
-                </div>
-              </div>
-              <div className="stat-value">312</div>
-              <div className="stat-label">Produtos em Estoque</div>
+              <div className="stat-header"><div className="stat-icon purple" aria-hidden="true">P</div></div>
+              <div className="stat-value">{loading || !dataReady ? '—' : products.length.toLocaleString('pt-BR')}</div>
+              <div className="stat-label">Produtos ativos</div>
+              <div className="stat-detail">Cadastrados no sistema</div>
             </div>
-
             <div className="stat-card">
-              <div className="stat-header">
-                <div className="stat-icon orange">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"></path>
-                  </svg>
-                </div>
-                <div className="stat-trend up">
-                  <span>↑ 8% <small>vs. ontem</small></span>
-                </div>
-              </div>
-              <div className="stat-value">24</div>
-              <div className="stat-label">Vendas Realizadas</div>
+              <div className="stat-header"><div className="stat-icon orange" aria-hidden="true">E</div></div>
+              <div className="stat-value">{loading || !dataReady ? '—' : totalStock.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}</div>
+              <div className="stat-label">Quantidade em estoque</div>
+              <div className="stat-detail">Somatório do estoque atual</div>
             </div>
           </div>
 
           <section className="content-section sales-chart-section" aria-labelledby="sales-chart-title">
             <div className="section-header">
               <div>
-                <h3 className="section-title" id="sales-chart-title">Faturamento da semana</h3>
-                <p className="chart-caption">Acompanhe a evolução das vendas nos últimos 7 dias</p>
+                <h3 className="section-title" id="sales-chart-title">Faturamento dos últimos 7 dias</h3>
+                <p className="chart-caption">Vendas concluídas por dia</p>
               </div>
-              <div className="chart-total">
-                <span>Total da semana</span>
-                <strong>R$ 7.845,20</strong>
-              </div>
+              <div className="chart-total"><span>Total dos últimos 7 dias</span><strong>{loading || !dataReady ? '—' : currency(weekRevenue)}</strong></div>
             </div>
-            <div className="sales-chart">
-              <div className="chart-y-labels" aria-hidden="true">
-                <span>R$ 1.500</span>
-                <span>R$ 1.000</span>
-                <span>R$ 500</span>
-                <span>R$ 0</span>
-              </div>
-              <svg className="sales-chart-svg" viewBox="0 0 720 190" role="img" aria-label="Gráfico demonstrativo de vendas crescendo durante a semana">
-                <defs>
-                  <linearGradient id="salesArea" x1="0" x2="0" y1="0" y2="1">
-                    <stop offset="0%" stopColor="#667eea" stopOpacity="0.22" />
-                    <stop offset="100%" stopColor="#667eea" stopOpacity="0.01" />
-                  </linearGradient>
-                </defs>
+            {dataReady ? <div className="sales-chart">
+              <div className="chart-y-labels" aria-hidden="true">{chartLabels.map((label, index) => <span key={index}>{label}</span>)}</div>
+              <svg className="sales-chart-svg" viewBox="0 0 720 190" role="img" aria-label="Faturamento real dos últimos sete dias">
+                <defs><linearGradient id="salesArea" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#667eea" stopOpacity="0.22" /><stop offset="100%" stopColor="#667eea" stopOpacity="0.01" /></linearGradient></defs>
                 {[24, 70, 116, 162].map((y) => <line className="chart-grid-line" key={y} x1="24" x2="696" y1={y} y2={y} />)}
                 <path className="chart-area" d={`M ${weeklySales.map(({ x, y }) => `${x} ${y}`).join(' L ')} L 672 162 L 48 162 Z`} />
                 <polyline className="chart-line" points={weeklySales.map(({ x, y }) => `${x},${y}`).join(' ')} />
-                {weeklySales.map(({ day, x, y }) => <circle className="chart-point" key={day} cx={x} cy={y} r="4" />)}
+                {weeklySales.map(({ key, x, y }) => <circle className="chart-point" key={key} cx={x} cy={y} r="4" />)}
               </svg>
-              <div className="chart-x-labels" aria-hidden="true">
-                {weeklySales.map(({ day }) => <span key={day}>{day}</span>)}
-              </div>
-            </div>
+              <div className="chart-x-labels" aria-hidden="true">{weeklySales.map(({ key, label }) => <span key={key}>{label}</span>)}</div>
+            </div> : <p className="dashboard-empty">{loading ? 'Carregando faturamento…' : 'Gráfico indisponível até os dados serem carregados.'}</p>}
           </section>
 
           <div className="content-section">
             <div className="section-header">
-              <h3 className="section-title">Últimas Vendas do Dia</h3>
-              <a className="section-action" href="/vendas">Ver Todas</a>
+              <h3 className="section-title">Últimas vendas</h3>
+              <a className="section-action" href="/vendas">Ver todas</a>
             </div>
             <table className="data-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Cliente</th>
-                  <th>Produtos</th>
-                  <th>Horário</th>
-                  <th>Valor</th>
-                  <th>Pagamento</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Venda</th><th>Produtos</th><th>Operador / Caixa</th><th>Horário</th><th>Valor</th><th>Pagamento</th><th>Status</th></tr></thead>
               <tbody>
-                {recentSales.map((sale) => (
-                  <tr key={sale.id}>
-                    <td className="demo-cell-strong">{sale.id}</td>
-                    <td>{sale.customer}</td>
-                    <td>{sale.products}</td>
-                    <td>{sale.time}</td>
-                    <td className="demo-cell-strong">{sale.total}</td>
-                    <td>{sale.payment}</td>
-                    <td><span className="demo-status">{sale.status}</span></td>
-                  </tr>
-                ))}
+                {loading ? <tr><td colSpan="7">Carregando vendas…</td></tr> : sales.slice(0, 4).map((sale) => {
+                  const items = sale.pdv_sale_items || [];
+                  const itemSummary = items.slice(0, 2).map((item) => item.product_name).join(', ');
+                  return <tr key={sale.id}>
+                    <td className="demo-cell-strong">#{sale.sale_number}</td>
+                    <td>{itemSummary || '—'}{items.length > 2 ? ` e mais ${items.length - 2}` : ''}</td>
+                    <td>{sale.operator_name} · Caixa {sale.register_number}</td>
+                    <td>{new Date(sale.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</td>
+                    <td className="demo-cell-strong">{currency(sale.total)}</td>
+                    <td>{paymentLabels[sale.payment_method] || sale.payment_method}</td>
+                    <td><span className={`demo-status sale-status-${sale.status}`}>{saleStatusLabels[sale.status] || sale.status}</span></td>
+                  </tr>;
+                })}
+                {!loading && dataReady && sales.length === 0 && <tr><td colSpan="7">Ainda não há vendas registradas neste período.</td></tr>}
+                {!loading && !dataReady && <tr><td colSpan="7">Vendas indisponíveis.</td></tr>}
               </tbody>
             </table>
           </div>
 
-          
-          <div style={{display: "grid", gridTemplateColumns: "2fr 1fr", gap: "24px", marginBottom: "24px"}} className="responsive-grid">
-            
+          <div className="responsive-grid" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 24, marginBottom: 24 }}>
             <div className="content-section">
-              <div className="section-header">
-                <h3 className="section-title">Produtos Mais Vendidos</h3>
-              </div>
+              <div className="section-header"><h3 className="section-title">Produtos mais vendidos no mês</h3></div>
               <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Produto</th>
-                    <th>Categoria</th>
-                    <th>Qtd. Vendida</th>
-                    <th>Receita</th>
-                  </tr>
-                </thead>
+                <thead><tr><th>Produto</th><th>Categoria</th><th>Qtd. vendida</th><th>Faturamento</th></tr></thead>
                 <tbody>
-                  {bestSellingProducts.map((product) => (
-                    <tr key={product.name}>
-                      <td className="demo-cell-strong">{product.name}</td>
-                      <td>{product.category}</td>
-                      <td>{product.quantity} un.</td>
-                      <td className="demo-cell-strong">{product.revenue}</td>
-                    </tr>
-                  ))}
+                  {loading ? <tr><td colSpan="4">Carregando produtos…</td></tr> : productTotals.map((product) => <tr key={product.name}>
+                    <td className="demo-cell-strong">{product.name}</td>
+                    <td>{product.category}</td>
+                    <td>{product.quantity.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}</td>
+                    <td className="demo-cell-strong">{currency(product.revenue)}</td>
+                  </tr>)}
+                  {!loading && dataReady && productTotals.length === 0 && <tr><td colSpan="4">Ainda não há vendas de produtos neste mês.</td></tr>}
+                  {!loading && !dataReady && <tr><td colSpan="4">Dados indisponíveis.</td></tr>}
                 </tbody>
               </table>
             </div>
 
-            
             <div className="content-section">
-              <div className="section-header" style={{borderBottom: "none", paddingBottom: "0"}}>
-                <h3 className="section-title">Alertas de Estoque</h3>
-              </div>
-              <div style={{display: "flex", flexDirection: "column", gap: "12px"}}>
-                <div className="inventory-alert inventory-alert-warning">
-                  <div className="inventory-alert-title">
-                    Estoque Baixo
-                  </div>
-                  <div className="inventory-alert-product">
-                    Óleo de Soja 900ml
-                  </div>
-                  <div className="inventory-alert-detail">
-                    Apenas 8 unidades restantes
-                  </div>
-                </div>
-                <div className="inventory-alert inventory-alert-danger">
-                  <div className="inventory-alert-title">
-                    Estoque Crítico
-                  </div>
-                  <div className="inventory-alert-product">
-                    Macarrão Espaguete 500g
-                  </div>
-                  <div className="inventory-alert-detail">
-                    Apenas 3 unidades restantes
-                  </div>
-                </div>
-                <div className="inventory-alert inventory-alert-warning">
-                  <div className="inventory-alert-title">
-                    Estoque Baixo
-                  </div>
-                  <div className="inventory-alert-product">
-                    Detergente Líquido 500ml
-                  </div>
-                  <div className="inventory-alert-detail">
-                    Apenas 12 unidades restantes
-                  </div>
-                </div>
-                <div className="inventory-alert inventory-alert-info">
-                  <div className="inventory-alert-title">
-                    Validade Próxima
-                  </div>
-                  <div className="inventory-alert-product">
-                    Iogurte Natural 170g
-                  </div>
-                  <div className="inventory-alert-detail">
-                    Vence em 5 dias - 28 unidades
-                  </div>
-                </div>
+              <div className="section-header" style={{ borderBottom: 'none', paddingBottom: 0 }}><h3 className="section-title">Alertas de estoque</h3></div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {loading ? <p className="dashboard-empty">Carregando estoque…</p> : stockAlerts.map((alert, index) => <div className={`inventory-alert inventory-alert-${alert.type}`} key={`${alert.product}-${alert.title}-${index}`}>
+                  <div className="inventory-alert-title">{alert.title}</div>
+                  <div className="inventory-alert-product">{alert.product}</div>
+                  <div className="inventory-alert-detail">{alert.detail}</div>
+                </div>)}
+                {!loading && dataReady && stockAlerts.length === 0 && <p className="dashboard-empty">Nenhum alerta de estoque no momento.</p>}
+                {!loading && !dataReady && <p className="dashboard-empty">Estoque indisponível.</p>}
               </div>
             </div>
           </div>
         </div>
       </main>
     </div>
-
-    
-    
-      
-      
-
-
-</div></>;
+  </div></>;
 }
