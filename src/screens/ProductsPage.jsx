@@ -27,6 +27,7 @@ import Sidebar from "../Sidebar.jsx";
 export default function ProductsPage() {
   const [products, setProducts] = useState([]);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [selectAll, setSelectAll] = useState(false);
   const [selected, setSelected] = useState(null);
   const [pendingDeactivate, setPendingDeactivate] = useState(null);
@@ -77,6 +78,26 @@ export default function ProductsPage() {
     }
   }, [search]);
 
+  const visibleProducts = useMemo(
+    () => products.filter((product) => (
+      statusFilter === 'all' ||
+      (statusFilter === 'false' ? product.ativo === false : product.ativo !== false)
+    )),
+    [products, statusFilter]
+  );
+
+  const productStats = useMemo(() => {
+    const activeProducts = products.filter((product) => product.ativo !== false);
+    return {
+      total: products.length,
+      active: activeProducts.length,
+      inactive: products.length - activeProducts.length,
+      lowStock: activeProducts.filter((product) =>
+        Number(product.estoque_atual || 0) <= Number(product.estoque_minimo || 0)
+      ).length
+    };
+  }, [products]);
+
   useEffect(() => {
     const timer = window.setTimeout(() => loadProducts(search), search ? 250 : 0);
     return () => window.clearTimeout(timer);
@@ -104,10 +125,10 @@ export default function ProductsPage() {
     if (loadingError) {
       return <tr><td colSpan="8" className="product-load-error">{loadingError}<br /><button type="button" onClick={() => loadProducts(search)}>Tentar novamente</button></td></tr>;
     }
-    if (!products.length) {
-      return <tr><td colSpan="8" className="product-empty">Nenhum produto encontrado. Cadastre um produto para começar.</td></tr>;
+    if (!visibleProducts.length) {
+      return <tr><td colSpan="8" className="product-empty">{products.length ? 'Nenhum produto encontrado para essa situação.' : 'Nenhum produto encontrado. Cadastre um produto para começar.'}</td></tr>;
     }
-    return products.map((product) => {
+    return visibleProducts.map((product) => {
       const inactive = product.ativo === false;
       const stock = Number(product.estoque_atual || 0);
       const low = stock <= Number(product.estoque_minimo || 0);
@@ -118,7 +139,7 @@ export default function ProductsPage() {
           <td><input type="checkbox" className="row-checkbox" aria-label={`Selecionar ${product.nome}`} checked={Boolean(checked[product.id])} onChange={(event) => {
             const next = { ...checked, [product.id]: event.target.checked };
             setChecked(next);
-            setSelectAll(products.length > 0 && products.every((item) => next[item.id]));
+            setSelectAll(visibleProducts.length > 0 && visibleProducts.every((item) => next[item.id]));
           }} /></td>
           <td><div className="product-details" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             {product.imagem_url && <img src={product.imagem_url} alt="" loading="lazy" style={{ width: '42px', height: '42px', borderRadius: '8px', objectFit: 'cover' }} />}
@@ -129,12 +150,14 @@ export default function ProductsPage() {
           <td><span className={`status-badge ${statusClass}`}>{status}</span></td>
           <td><div className="product-actions">
             <button type="button" className="product-action-btn product-action-view" title="Consultar produto" onClick={() => { setSelected(product); setEditing(false); setError(''); setImageDataUrl(''); setImageName(''); setRemoveImage(false); }}>Consultar</button>
-            {!inactive && <button type="button" className="product-action-btn product-action-disable" title="Desativar produto" onClick={() => { setPendingDeactivate(product); setConfirmMessage(`Tem certeza de que deseja desativar "${product.nome}"?`); setConfirming(true); }}>Desativar</button>}
+            {inactive
+              ? <button type="button" className="product-action-btn product-action-enable" title="Reativar produto" disabled={saving} onClick={() => activate(product)}>Reativar</button>
+              : <button type="button" className="product-action-btn product-action-disable" title="Desativar produto" disabled={saving} onClick={() => { setPendingDeactivate(product); setConfirmMessage(`Tem certeza de que deseja desativar "${product.nome}"?`); setConfirming(true); }}>Desativar</button>}
           </div></td>
         </tr>
       );
     });
-  }, [categoryOptions, checked, loadProducts, loadingError, products, search]);
+  }, [categoryOptions, checked, loadProducts, loadingError, products.length, saving, search, visibleProducts]);
 
   const selectedCategoryLabel = categoryOptions.find((item) => item.slug === selected?.categoria)?.nome;
 
@@ -210,6 +233,27 @@ export default function ProductsPage() {
     }
   };
 
+  const activate = async (product = selected) => {
+    if (!product || !window.confirm(`Reativar "${product.nome}"? Ele voltará a aparecer disponível nas vendas.`)) return;
+    setSaving(true);
+    try {
+      const response = await authorizedFetch(`/api/products/${product.id}/activate`, { method: 'PATCH' });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'Não foi possível reativar o produto.');
+      setProducts((current) => current.map((item) => (
+        Number(item.id) === Number(result.data.id) ? result.data : item
+      )));
+      setSelected((current) => (
+        current && Number(current.id) === Number(result.data.id) ? result.data : current
+      ));
+      window.alert('Produto reativado com sucesso.');
+    } catch (failure) {
+      window.alert(failure.message || 'Erro ao reativar o produto.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const openDeactivate = () => {
     if (!selected) return;
     setPendingDeactivate(selected);
@@ -251,11 +295,21 @@ export default function ProductsPage() {
       rows={rows}
       search={search}
       onSearch={(event) => setSearch(event.target.value)}
+      statusFilter={statusFilter}
+      onStatusFilter={(event) => {
+        setStatusFilter(event.target.value);
+        setChecked({});
+        setSelectAll(false);
+      }}
+      productStats={productStats}
       selectAll={selectAll}
       onSelectAll={(event) => {
         const checkedAll = event.target.checked;
         setSelectAll(checkedAll);
-        setChecked(Object.fromEntries(products.map((product) => [product.id, checkedAll])));
+        setChecked((current) => ({
+          ...current,
+          ...Object.fromEntries(visibleProducts.map((product) => [product.id, checkedAll]))
+        }));
       }}
       product={selected}
       supplierOptions={supplierOptions}
@@ -284,6 +338,7 @@ export default function ProductsPage() {
       onClose={() => { setSelected(null); setEditing(false); setImageDataUrl(''); setImageName(''); setRemoveImage(false); }}
       error={error}
       onDeactivate={openDeactivate}
+      onActivate={() => activate()}
       confirming={confirming}
       confirmMessage={confirmMessage}
       onCancelDeactivate={() => { setConfirming(false); setPendingDeactivate(null); }}

@@ -2761,6 +2761,30 @@ app.patch(
     }
 );
 
+app.patch(
+    '/api/products/:id/activate',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'Identificador de produto inválido.' });
+        }
+
+        const { data, error } = await supabase
+            .from('produtos')
+            .update({ ativo: true })
+            .eq('id', id)
+            .select('*')
+            .maybeSingle();
+
+        if (error) return responderErroSupabase(res, error);
+        if (!data) return res.status(404).json({ error: 'Produto não encontrado.' });
+        return res.json({ message: 'Produto reativado com sucesso.', data });
+    }
+);
+
 app.get(
     '/api/stock/movements',
     exigirSupabase,

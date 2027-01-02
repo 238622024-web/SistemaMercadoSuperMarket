@@ -737,6 +737,22 @@
         border-color: #fda4af;
       }
 
+      .product-action-enable {
+        background: #ecfdf5;
+        border-color: #a7f3d0;
+        color: #047857;
+      }
+
+      .product-action-enable:hover:not(:disabled) {
+        background: #d1fae5;
+        border-color: #6ee7b7;
+      }
+
+      .product-action-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
       .product-modal[hidden] {
         display: none;
       }

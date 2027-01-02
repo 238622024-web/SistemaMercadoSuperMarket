@@ -62,7 +62,7 @@ export default function produtosScreen(props) {
                   </svg>
                 </div>
                 <div className="stat-info">
-                  <h3>0</h3>
+                  <h3>{props.productStats?.total ?? 0}</h3>
                   <p>Total de Produtos</p>
                 </div>
               </div>
@@ -76,7 +76,7 @@ export default function produtosScreen(props) {
                   </svg>
                 </div>
                 <div className="stat-info">
-                  <h3>0</h3>
+                  <h3>{props.productStats?.active ?? 0}</h3>
                   <p>Produtos Ativos</p>
                 </div>
               </div>
@@ -90,7 +90,7 @@ export default function produtosScreen(props) {
                   </svg>
                 </div>
                 <div className="stat-info">
-                  <h3>0</h3>
+                  <h3>{props.productStats?.lowStock ?? 0}</h3>
                   <p>Estoque Baixo</p>
                 </div>
               </div>
@@ -104,7 +104,7 @@ export default function produtosScreen(props) {
                   </svg>
                 </div>
                 <div className="stat-info">
-                  <h3>0</h3>
+                  <h3>{props.productStats?.inactive ?? 0}</h3>
                   <p>Produtos Inativos</p>
                 </div>
               </div>
@@ -122,12 +122,11 @@ export default function produtosScreen(props) {
                   </svg>
                   <input type="text" id="searchInput" placeholder="Buscar por nome, código ou categoria..." value={props.search} onChange={props.onSearch} />
                 </div>
-                <button className="filter-btn" data-legacy-action="alert('Filtros em desenvolvimento')">
-                  <svg viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"></path>
-                  </svg>
-                  Filtros
-                </button>
+                <select className="filter-btn" aria-label="Filtrar produtos por situação" value={props.statusFilter} onChange={props.onStatusFilter}>
+                  <option value="all">Todos</option>
+                  <option value="true">Ativos</option>
+                  <option value="false">Inativos</option>
+                </select>
               </div>
               <div className="toolbar-right">
                 <button className="btn-secondary" data-legacy-action="alert('Exportar para Excel')">
@@ -229,6 +228,9 @@ export default function produtosScreen(props) {
           </button>
           {props.product?.ativo !== false && <button type="button" className="product-modal-button danger" id="deactivateProductButton" onClick={props.onDeactivate}>
             Desativar produto
+          </button>}
+          {props.product?.ativo === false && <button type="button" className="product-modal-button secondary" id="activateProductButton" onClick={props.onActivate}>
+            Reativar produto
           </button>}
         </div>
         <form className="product-edit-form" id="productEditForm" key={`${props.product?.id || ""}-${props.editing}`} hidden={!props.editing} onSubmit={props.onSave}>
