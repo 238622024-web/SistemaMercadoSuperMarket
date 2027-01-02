@@ -54,7 +54,7 @@ export default function FornecedoresScreen() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [orderSupplier, setOrderSupplier] = useState(null);
   const [orderItems, setOrderItems] = useState([emptyItem]);
-  const [orderForm, setOrderForm] = useState({ data_entrega: '', observacoes: '' });
+  const [orderForm, setOrderForm] = useState({ data_entrega: '', observacoes: '', email_provider: 'gmail' });
   const [savingOrder, setSavingOrder] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -172,7 +172,7 @@ export default function FornecedoresScreen() {
     setDetail(null);
     setOrderSupplier(supplier);
     setOrderItems([{ ...emptyItem }]);
-    setOrderForm({ data_entrega: '', observacoes: '' });
+    setOrderForm({ data_entrega: '', observacoes: '', email_provider: 'gmail' });
   };
 
   const setItemField = (index, field, value) => {
@@ -214,6 +214,7 @@ export default function FornecedoresScreen() {
           supplier_id: orderSupplier.id,
           data_entrega: orderForm.data_entrega || null,
           observacoes: orderForm.observacoes,
+          email_provider: orderForm.email_provider,
           itens: orderItems.map((item) => ({
             ...item,
             produto_id: Number(item.produto_id),
@@ -259,6 +260,7 @@ export default function FornecedoresScreen() {
           </div>
           <div className="supplier-form-grid">
             <label className="supplier-field"><span>Previsão de entrega</span><input type="date" name="data_entrega" value={orderForm.data_entrega} onChange={setOrderField} /></label>
+            <label className="supplier-field"><span>Enviar pelo</span><select name="email_provider" value={orderForm.email_provider} onChange={setOrderField}><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail</option></select></label>
           </div>
           <div className="supplier-items-title"><strong>Itens do pedido</strong><button type="button" className="supplier-text-button" onClick={() => setOrderItems((items) => [...items, { ...emptyItem }])}>+ Adicionar item</button></div>
           {orderItems.map((item, index) => (

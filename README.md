@@ -47,23 +47,37 @@ Para outros provedores SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
 `SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env` (o modo padrão é
 `SMTP_AUTH_TYPE=password`).
 
+Ao criar ou reenviar um pedido, escolha Gmail ou Outlook/Hotmail como remetente.
+O e-mail cadastrado para o fornecedor pode ser de qualquer provedor. Configure as
+duas contas como variáveis privadas no ambiente do backend (por exemplo, em
+**Render > Environment**); não coloque senhas ou tokens no frontend.
+
+### Gmail
+
+Para enviar usando uma conta Gmail, ative a verificação em duas etapas na conta
+Google e crie uma senha de app nas configurações de segurança. Use a senha de
+app (não a senha normal da conta) como `GMAIL_SMTP_PASSWORD`, e configure
+`GMAIL_SMTP_USER` com o endereço remetente. Opcionalmente, defina `GMAIL_SMTP_FROM`
+para personalizar o nome exibido. Reinicie o backend após salvar as variáveis.
+
 ### Outlook pessoal (Hotmail/Outlook/Live)
 
-O Outlook.com exige OAuth2; uma senha comum da conta não é aceita como
-autenticação SMTP. Configure uma aplicação Microsoft para contas pessoais:
+O envio por uma conta Microsoft pessoal usa OAuth2 e a API Microsoft Graph; não
+use a senha normal da conta nem crie um segredo de cliente.
 
-1. Em **Microsoft Entra > App registrations**, crie um registro que aceite
-   contas Microsoft pessoais e copie o **Application (client) ID**.
-2. Em **Authentication**, habilite o fluxo de cliente público. Em
-   **API permissions**, adicione a permissão delegada
-   **Office 365 Exchange Online > SMTP.Send**.
-3. No `.env`, use `SMTP_AUTH_TYPE=oauth2`, `SMTP_HOST=smtp-mail.outlook.com`,
-   `SMTP_PORT=587`, `SMTP_SECURE=false`, e defina `SMTP_USER` e `SMTP_FROM`
-   como o endereço da conta Outlook. Informe o `OUTLOOK_CLIENT_ID` copiado.
+1. Em **Microsoft Entra > App registrations**, registre o aplicativo para contas
+   pessoais da Microsoft. Em **Manifesto**, configure
+   `signInAudience` como `PersonalMicrosoftAccount`, `isFallbackPublicClient`
+   como `true` e `api.requestedAccessTokenVersion` como `2`.
+2. Em **Permissões de APIs**, adicione **Microsoft Graph > Permissões delegadas >
+   Mail.Send**. Habilite o fluxo de cliente público em **Authentication**.
+3. Configure `OUTLOOK_SMTP_USER` com o endereço da conta e `OUTLOOK_CLIENT_ID`
+   com o ID do aplicativo.
 4. No terminal, na pasta do projeto, execute `npm run smtp:authorize`. Siga o
-   link e o código temporário exibidos para entrar na sua conta Microsoft. O
-   script salva o token de renovação diretamente no `.env` sem mostrá-lo.
-5. Reinicie o backend antes de reenviar o pedido.
+   link e o código exibidos e autorize o acesso à conta. O script salva
+   `OUTLOOK_REFRESH_TOKEN` no `.env` sem mostrá-lo. Copie essa variável para o
+   ambiente privado do Render; nunca a envie pelo chat.
+5. Salve as variáveis no Render e publique o código atualizado.
 
 Mantenha `.env` privado e nunca envie senha ou token por chat. Se a autorização
 ou o SMTP falhar, o pedido continua salvo e pode ser reenviado em **Pedidos de

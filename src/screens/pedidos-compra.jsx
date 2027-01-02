@@ -20,6 +20,7 @@ export default function PedidosCompraScreen() {
   const [status, setStatus] = useState('');
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [emailProvider, setEmailProvider] = useState('gmail');
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -54,9 +55,11 @@ export default function PedidosCompraScreen() {
 
   const showOrder = async (order) => {
     setSelected(order);
+    setEmailProvider(order.email_provider || 'gmail');
     try {
       const result = await supplierApi(`/purchase-orders/${order.id}`);
       setSelected(result.data);
+      setEmailProvider(result.data.email_provider || 'gmail');
     } catch (detailError) {
       showNotice(detailError.message || 'Não foi possível carregar o pedido.', 'error');
     }
@@ -65,7 +68,10 @@ export default function PedidosCompraScreen() {
   const resend = async (order) => {
     setBusy(true);
     try {
-      const result = await supplierApi(`/purchase-orders/${order.id}/send`, { method: 'POST' });
+      const result = await supplierApi(`/purchase-orders/${order.id}/send`, {
+        method: 'POST',
+        body: JSON.stringify({ email_provider: emailProvider })
+      });
       await loadOrders();
       setSelected((current) => current ? { ...current, ...result.data } : current);
       showNotice(result.warning || 'Pedido enviado ao fornecedor.');
@@ -157,6 +163,7 @@ export default function PedidosCompraScreen() {
           <div className="purchase-item-table-wrap"><table className="purchase-item-table"><thead><tr><th>Produto</th><th>Código</th><th>Quantidade</th><th>Unitário</th><th>Subtotal</th></tr></thead><tbody>{(selected.itens || []).map((item, index) => <tr key={`${item.codigo || item.nome}-${index}`}><td><strong>{item.nome}</strong></td><td>{item.codigo || '—'}</td><td>{item.quantidade} {item.unidade || ''}</td><td>{currency(item.preco_unitario)}</td><td><strong>{currency(item.subtotal)}</strong></td></tr>)}</tbody></table></div>
           <div className="purchase-detail-total"><span>Total do pedido</span><strong>{currency(selected.total)}</strong></div>
           {selected.observacoes && <div className="purchase-notes"><span>Observações</span><p>{selected.observacoes}</p></div>}
+          {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <label className="purchase-provider-field"><span>Enviar pelo</span><select value={emailProvider} onChange={(event) => setEmailProvider(event.target.value)} disabled={busy}><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail</option></select></label>}
           <div className={`purchase-mail-note ${selected.email_status}`}><span>{selected.email_status === 'sent' ? '✓' : '!'}</span><div><strong>{selected.email_status === 'sent' ? 'Pedido enviado por e-mail' : selected.email_status === 'failed' ? 'O envio do e-mail falhou' : 'Envio de e-mail pendente'}</strong><small>{selected.email_sent_at ? `Enviado em ${new Date(selected.email_sent_at).toLocaleString('pt-BR')}` : selected.email_error || 'Configure o SMTP para enviar ou reenviar este pedido.'}</small></div></div>
           <footer className="purchase-modal-actions">
             {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <button type="button" className="button secondary" disabled={busy || !selected.fornecedor?.email} onClick={() => resend(selected)}>{busy ? 'Enviando…' : 'Reenviar e-mail'}</button>}

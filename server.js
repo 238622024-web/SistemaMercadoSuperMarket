@@ -20,9 +20,10 @@ const FRONTEND_INDEX = path.join(FRONTEND_PATH, 'index.html');
 const SMTP_BASE_FIELDS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_FROM'];
 const OUTLOOK_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const OUTLOOK_SMTP_SCOPE = 'https://outlook.office.com/SMTP.Send offline_access';
+const OUTLOOK_GRAPH_SCOPE = 'https://graph.microsoft.com/Mail.Send offline_access';
 const MERCADOPAGO_API_URL = 'https://api.mercadopago.com';
-let outlookAccessToken = null;
-let outlookTokenRequest = null;
+const outlookAccessTokens = new Map();
+const outlookTokenRequests = new Map();
 
 // ============================================================
 // CONFIGURAÇÃO DO SUPABASE
@@ -631,17 +632,23 @@ function persistirVariavelEnv(nome, valor) {
     fs.writeFileSync(envPath, updated, 'utf8');
 }
 
-async function obterTokenOutlook(forcarRenovacao = false) {
-    if (!forcarRenovacao && outlookAccessToken && outlookAccessToken.expiresAt > Date.now() + 60000) {
-        return outlookAccessToken;
+async function obterTokenOutlook(forcarRenovacao = false, scope = OUTLOOK_SMTP_SCOPE) {
+    const cachedToken = outlookAccessTokens.get(scope);
+    if (!forcarRenovacao && cachedToken && cachedToken.expiresAt > Date.now() + 60000) {
+        return cachedToken;
     }
-    if (outlookTokenRequest) return outlookTokenRequest;
+    const tokenRequest = outlookTokenRequests.get(scope);
+    if (tokenRequest) return tokenRequest;
 
-    outlookTokenRequest = (async () => {
+    const request = (async () => {
         const clientId = process.env.OUTLOOK_CLIENT_ID;
         const refreshToken = process.env.OUTLOOK_REFRESH_TOKEN;
+        const smtpUser = process.env.OUTLOOK_SMTP_USER || process.env.SMTP_USER;
         if (!clientId || !refreshToken) {
-            throw new Error('Configure OUTLOOK_CLIENT_ID e OUTLOOK_REFRESH_TOKEN no .env. Execute npm run smtp:authorize para autorizar o Outlook.');
+            throw new Error('Configure OUTLOOK_CLIENT_ID e OUTLOOK_REFRESH_TOKEN no servidor. Execute npm run smtp:authorize para autorizar o Outlook.');
+        }
+        if (!smtpUser) {
+            throw new Error('Configure OUTLOOK_SMTP_USER no servidor para enviar pelo Outlook.');
         }
 
         const response = await fetch(OUTLOOK_TOKEN_URL, {
@@ -651,13 +658,13 @@ async function obterTokenOutlook(forcarRenovacao = false) {
                 client_id: clientId,
                 grant_type: 'refresh_token',
                 refresh_token: refreshToken,
-                scope: OUTLOOK_SMTP_SCOPE
+                scope
             })
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || !result.access_token) {
             const detail = result.error_description || result.error || `HTTP ${response.status}`;
-            throw new Error(`A Microsoft não autorizou o envio SMTP: ${String(detail).slice(0, 300)}`);
+            throw new Error(`A Microsoft não autorizou o envio de e-mail: ${String(detail).slice(0, 300)}`);
         }
 
         if (result.refresh_token && result.refresh_token !== refreshToken) {
@@ -669,49 +676,88 @@ async function obterTokenOutlook(forcarRenovacao = false) {
             }
         }
 
-        outlookAccessToken = {
+        const accessToken = {
             accessToken: result.access_token,
             expiresAt: Date.now() + Number(result.expires_in || 3600) * 1000
         };
-        return outlookAccessToken;
+        outlookAccessTokens.set(scope, accessToken);
+        return accessToken;
     })();
+    outlookTokenRequests.set(scope, request);
 
     try {
-        return await outlookTokenRequest;
+        return await request;
     } finally {
-        outlookTokenRequest = null;
+        outlookTokenRequests.delete(scope);
     }
 }
 
-function transporterEmail() {
-    const authType = String(process.env.SMTP_AUTH_TYPE || 'password').trim().toLowerCase();
+function transporterEmail(provider = 'smtp') {
+    let host;
+    let port;
+    let secure;
+    let user;
+    let from;
+    let password;
+    let authType;
+    let requiredFields;
+
+    if (provider === 'gmail') {
+        host = 'smtp.gmail.com';
+        port = 587;
+        secure = false;
+        user = process.env.GMAIL_SMTP_USER;
+        from = process.env.GMAIL_SMTP_FROM || user;
+        password = process.env.GMAIL_SMTP_PASSWORD;
+        authType = 'password';
+        requiredFields = ['GMAIL_SMTP_USER', 'GMAIL_SMTP_PASSWORD'];
+    } else {
+        host = process.env.SMTP_HOST;
+        port = Number(process.env.SMTP_PORT || 587);
+        secure = process.env.SMTP_SECURE === 'true';
+        user = process.env.SMTP_USER;
+        from = process.env.SMTP_FROM;
+        password = process.env.SMTP_PASSWORD;
+        authType = String(process.env.SMTP_AUTH_TYPE || 'password').trim().toLowerCase();
+        requiredFields = authType === 'oauth2'
+            ? [...SMTP_BASE_FIELDS, 'OUTLOOK_CLIENT_ID', 'OUTLOOK_REFRESH_TOKEN']
+            : [...SMTP_BASE_FIELDS, 'SMTP_PASSWORD'];
+    }
+
     if (!['password', 'oauth2'].includes(authType)) {
         throw new Error('SMTP_AUTH_TYPE deve ser password ou oauth2.');
     }
-    const requiredFields = authType === 'oauth2'
-        ? [...SMTP_BASE_FIELDS, 'OUTLOOK_CLIENT_ID', 'OUTLOOK_REFRESH_TOKEN']
-        : [...SMTP_BASE_FIELDS, 'SMTP_PASSWORD'];
-    const faltando = requiredFields.filter((campo) => !process.env[campo]);
+    const values = {
+        GMAIL_SMTP_USER: process.env.GMAIL_SMTP_USER,
+        GMAIL_SMTP_PASSWORD: process.env.GMAIL_SMTP_PASSWORD,
+        OUTLOOK_CLIENT_ID: process.env.OUTLOOK_CLIENT_ID,
+        OUTLOOK_REFRESH_TOKEN: process.env.OUTLOOK_REFRESH_TOKEN,
+        SMTP_HOST: process.env.SMTP_HOST,
+        SMTP_USER: process.env.SMTP_USER,
+        SMTP_FROM: process.env.SMTP_FROM,
+        SMTP_PASSWORD: process.env.SMTP_PASSWORD
+    };
+    const faltando = requiredFields.filter((campo) => !values[campo]);
     if (faltando.length) {
-        throw new Error(`Configure no servidor: ${faltando.join(', ')}.`);
+        throw new Error(`Configure no Render: ${faltando.join(', ')}.`);
     }
 
-    const port = Number(process.env.SMTP_PORT || 587);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('SMTP_PORT deve ser uma porta válida.');
     }
 
     const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
+        host,
         port,
-        secure: process.env.SMTP_SECURE === 'true',
+        secure,
         auth: authType === 'oauth2'
-            ? { type: 'OAuth2', user: process.env.SMTP_USER }
-            : { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD }
+            ? { type: 'OAuth2', user }
+            : { user, pass: password }
     });
     if (authType === 'oauth2') {
         transporter.set('oauth2_provision_cb', (user, renew, callback) => {
-            if (user !== process.env.SMTP_USER) {
+            const configuredUser = process.env.SMTP_USER;
+            if (user !== configuredUser) {
                 callback(new Error('A conta solicitada não corresponde ao SMTP_USER configurado.'));
                 return;
             }
@@ -720,15 +766,22 @@ function transporterEmail() {
                 .catch((error) => callback(error));
         });
     }
-    return transporter;
+    return { transporter, from };
 }
 
-async function enviarEmailPedido(pedido, fornecedor) {
+function normalizarProvedorEmail(value) {
+    const provider = typeof value === 'string' ? value.trim().toLowerCase() : 'smtp';
+    if (!['gmail', 'outlook', 'smtp'].includes(provider)) {
+        throw new Error('Escolha Gmail, Outlook ou SMTP configurado.');
+    }
+    return provider;
+}
+
+async function enviarEmailPedido(pedido, fornecedor, provider) {
     if (!fornecedor.email) {
         throw new Error('O fornecedor não possui e-mail cadastrado.');
     }
 
-    const transporter = transporterEmail();
     const itensHtml = pedido.itens.map((item) => `
         <tr>
             <td style="padding:10px;border-bottom:1px solid #e2e8f0">${escaparHtml(item.nome)}</td>
@@ -745,19 +798,15 @@ async function enviarEmailPedido(pedido, fornecedor) {
         ? `<p><strong>Observações:</strong><br>${escaparHtml(pedido.observacoes).replace(/\n/g, '<br>')}</p>`
         : '';
     const total = Number(pedido.total).toFixed(2).replace('.', ',');
-
-    await transporter.sendMail({
-        from: process.env.SMTP_FROM,
-        to: fornecedor.email,
-        subject: `Pedido de compra ${pedido.numero} - SuperMarket`,
-        text: [
-            `Olá${fornecedor.contato ? `, ${fornecedor.contato}` : ''}!`,
-            `Segue o pedido de compra ${pedido.numero}.`,
-            `Total: R$ ${total}`,
-            pedido.data_entrega ? `Previsão de entrega: ${pedido.data_entrega}` : '',
-            pedido.observacoes ? `Observações: ${pedido.observacoes}` : ''
-        ].filter(Boolean).join('\n'),
-        html: `
+    const subject = `Pedido de compra ${pedido.numero} - SuperMarket`;
+    const text = [
+        `Olá${fornecedor.contato ? `, ${fornecedor.contato}` : ''}!`,
+        `Segue o pedido de compra ${pedido.numero}.`,
+        `Total: R$ ${total}`,
+        pedido.data_entrega ? `Previsão de entrega: ${pedido.data_entrega}` : '',
+        pedido.observacoes ? `Observações: ${pedido.observacoes}` : ''
+    ].filter(Boolean).join('\n');
+    const html = `
             <div style="font-family:Arial,sans-serif;color:#1e293b;max-width:720px;margin:0 auto">
                 <div style="padding:24px;background:#172554;color:white;border-radius:12px 12px 0 0">
                     <div style="font-size:12px;opacity:.8;letter-spacing:1px">SUPERMARKET</div>
@@ -783,8 +832,43 @@ async function enviarEmailPedido(pedido, fornecedor) {
                     <p style="color:#64748b;font-size:12px;margin-top:24px">Mensagem enviada automaticamente pelo sistema SuperMarket.</p>
                 </div>
             </div>
-        `
-    });
+        `;
+
+    if (provider === 'outlook') {
+        const user = process.env.OUTLOOK_SMTP_USER || process.env.SMTP_USER;
+        const requiredFields = ['OUTLOOK_CLIENT_ID', 'OUTLOOK_REFRESH_TOKEN'];
+        const missing = requiredFields.filter((field) => !process.env[field]);
+        if (!user) missing.unshift('OUTLOOK_SMTP_USER');
+        if (missing.length) {
+            throw new Error(`Configure no Render: ${missing.join(', ')}.`);
+        }
+
+        const token = await obterTokenOutlook(false, OUTLOOK_GRAPH_SCOPE);
+        const response = await fetch('https://graph.microsoft.com/v1.0/me/sendMail', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${token.accessToken}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                message: {
+                    subject,
+                    body: { contentType: 'HTML', content: html },
+                    toRecipients: [{ emailAddress: { address: fornecedor.email } }]
+                },
+                saveToSentItems: true
+            })
+        });
+        if (!response.ok) {
+            const result = await response.json().catch(() => ({}));
+            const detail = result.error?.message || result.error_description || `HTTP ${response.status}`;
+            throw new Error(`Microsoft Graph não enviou o e-mail: ${String(detail).slice(0, 300)}`);
+        }
+        return;
+    }
+
+    const { transporter, from } = transporterEmail(provider);
+    await transporter.sendMail({ from, to: fornecedor.email, subject, text, html });
 }
 
 function mensagemFalhaEmail(error) {
@@ -797,9 +881,9 @@ function mensagemFalhaEmail(error) {
     return `${code}${detail}`;
 }
 
-async function registrarResultadoEmail(pedido, fornecedor) {
+async function registrarResultadoEmail(pedido, fornecedor, provider) {
     try {
-        await enviarEmailPedido(pedido, fornecedor);
+        await enviarEmailPedido(pedido, fornecedor, provider);
     } catch (error) {
         const detail = mensagemFalhaEmail(error);
         console.error(`Falha ao enviar o pedido ${pedido.numero} para o fornecedor ${fornecedor.id}: ${detail}`);
@@ -3034,6 +3118,12 @@ app.post(
         if (!Number.isSafeInteger(supplierId) || supplierId <= 0) {
             return res.status(400).json({ error: 'Selecione um fornecedor válido.' });
         }
+        let emailProvider;
+        try {
+            emailProvider = normalizarProvedorEmail(req.body?.email_provider);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
         const entrega = dataIsoValida(req.body?.data_entrega);
         if (entrega === undefined) {
             return res.status(400).json({ error: 'Informe uma data de entrega válida.' });
@@ -3074,17 +3164,18 @@ app.post(
             }).select('*').single();
             if (error) return responderErroFornecedores(res, error);
 
-            const envio = await registrarResultadoEmail(pedido, fornecedor);
+            const envio = await registrarResultadoEmail(pedido, fornecedor, emailProvider);
             if (!envio.sent) {
                 return res.status(502).json({
                     error: `O pedido ${pedido.numero} foi salvo, mas o e-mail não foi enviado. ${envio.error}`,
-                    data: { ...pedido, fornecedor, email_status: 'failed' }
+                    data: { ...pedido, fornecedor, email_provider: emailProvider, email_status: 'failed' }
                 });
             }
             return res.status(201).json({
                 data: {
                     ...pedido,
                     fornecedor,
+                    email_provider: emailProvider,
                     email_status: envio.trackingError ? 'pending' : 'sent'
                 },
                 warning: envio.trackingError
@@ -3108,6 +3199,12 @@ app.post(
         if (!Number.isSafeInteger(id) || id <= 0) {
             return res.status(400).json({ error: 'Identificador de pedido inválido.' });
         }
+        let emailProvider;
+        try {
+            emailProvider = normalizarProvedorEmail(req.body?.email_provider);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
         try {
             const { data: pedido, error } = await supabaseAdmin.from('purchase_orders')
                 .select('*').eq('id', id).maybeSingle();
@@ -3124,14 +3221,19 @@ app.post(
             if (fornecedorError) return responderErroFornecedores(res, fornecedorError);
             if (!fornecedor) return res.status(404).json({ error: 'Fornecedor do pedido não encontrado.' });
 
-            const envio = await registrarResultadoEmail(pedido, fornecedor);
+            const envio = await registrarResultadoEmail(pedido, fornecedor, emailProvider);
             if (!envio.sent) {
                 return res.status(502).json({
                     error: `O pedido permanece salvo, mas não foi possível enviar o e-mail. ${envio.error}`
                 });
             }
             return res.json({
-                data: { ...pedido, fornecedor, email_status: envio.trackingError ? 'pending' : 'sent' },
+                data: {
+                    ...pedido,
+                    fornecedor,
+                    email_provider: emailProvider,
+                    email_status: envio.trackingError ? 'pending' : 'sent'
+                },
                 warning: envio.trackingError
                     ? 'O e-mail foi enviado, mas o registro do envio não pôde ser atualizado.'
                     : null

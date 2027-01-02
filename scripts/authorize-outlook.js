@@ -7,7 +7,7 @@ const envPath = path.join(rootPath, '.env');
 dotenv.config({ path: envPath });
 
 const clientId = process.env.OUTLOOK_CLIENT_ID;
-const scope = 'https://outlook.office.com/SMTP.Send offline_access';
+const scope = 'https://graph.microsoft.com/Mail.Send offline_access';
 const deviceCodeUrl = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode';
 const tokenUrl = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 
