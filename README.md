@@ -157,10 +157,16 @@ order. O estoque fica reservado enquanto o pagamento aguarda; se a cobrança
 expirar ou for cancelada no provedor, o estoque é liberado. O caixa não pode ser
 fechado enquanto houver Pix pendente.
 
+Para bases já configuradas, execute [`pdv-third-register.sql`](./supabase/pdv-third-register.sql)
+no SQL Editor do Supabase para permitir o número 3 nos turnos e nas vendas. O
+script pode ser executado novamente sem recriar os dados.
+
 Configure no backend (ou nas variáveis do Render) `MERCADOPAGO_ACCESS_TOKEN`,
-`MERCADOPAGO_POS_ID_CAIXA_1` e `MERCADOPAGO_POS_ID_CAIXA_2`. Comece com a
-credencial de teste, a loja e os PDVs de teste criados no Mercado Pago; nunca
-coloque o token no frontend, no GitHub ou em mensagens. Configure também a URL
+`MERCADOPAGO_POS_ID_CAIXA_1`, `MERCADOPAGO_POS_ID_CAIXA_2` e
+`MERCADOPAGO_POS_ID_CAIXA_3` para habilitar o Pix integrado nos respectivos
+caixas. Comece com a credencial de teste, a loja e os PDVs de teste criados no
+Mercado Pago; nunca coloque o token no frontend, no GitHub ou em mensagens.
+Configure também a URL
 HTTPS `https://SEU-DOMINIO/api/webhooks/mercadopago` como notificação do tópico
 **Order** da aplicação Mercado Pago. O webhook não é usado como prova de
 pagamento: o servidor consulta novamente a order na API autenticada antes de
