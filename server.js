@@ -18,6 +18,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const FRONTEND_PATH = path.join(__dirname, 'dist');
 const FRONTEND_INDEX = path.join(FRONTEND_PATH, 'index.html');
 const SMTP_BASE_FIELDS = ['SMTP_HOST', 'SMTP_USER', 'SMTP_FROM'];
+const MAX_PURCHASE_INVOICE_SIZE = 5 * 1024 * 1024;
 const OUTLOOK_TOKEN_URL = 'https://login.microsoftonline.com/consumers/oauth2/v2.0/token';
 const OUTLOOK_SMTP_SCOPE = 'https://outlook.office.com/SMTP.Send offline_access';
 const OUTLOOK_GRAPH_SCOPE = 'https://graph.microsoft.com/Mail.Send offline_access';
@@ -128,6 +129,46 @@ function decodificarImagemProduto(dataUrl) {
 
     const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[contentType];
     return { buffer, contentType, extension };
+}
+
+function decodificarNotaFiscal(dataUrl, fileName) {
+    const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(String(dataUrl || ''));
+    const normalizedName = typeof fileName === 'string' ? fileName.trim() : '';
+    const extension = normalizedName.toLowerCase().split('.').pop();
+    if (!match || !normalizedName || normalizedName.length > 200 || !['pdf', 'xml'].includes(extension)) {
+        throw new Error('Anexe uma nota fiscal PDF ou XML válida.');
+    }
+
+    const [, sourceType, base64] = match;
+    const buffer = Buffer.from(base64, 'base64');
+    if (!buffer.length || buffer.length > MAX_PURCHASE_INVOICE_SIZE || buffer.toString('base64') !== base64) {
+        throw new Error('O arquivo deve ter no máximo 5 MB e estar em um formato válido.');
+    }
+
+    let contentType;
+    if (extension === 'pdf') {
+        if (
+            !['application/pdf', 'application/octet-stream'].includes(sourceType.toLowerCase()) ||
+            buffer.toString('ascii', 0, 5) !== '%PDF-'
+        ) {
+            throw new Error('O conteúdo do arquivo não corresponde a um PDF válido.');
+        }
+        contentType = 'application/pdf';
+    } else {
+        const xml = buffer.toString('utf8').replace(/^\uFEFF/, '').trimStart();
+        if (
+            !['application/xml', 'text/xml', 'application/octet-stream'].includes(sourceType.toLowerCase()) ||
+            buffer.includes(0) ||
+            !xml.startsWith('<') ||
+            /<!DOCTYPE/i.test(xml)
+        ) {
+            throw new Error('O conteúdo do arquivo não corresponde a um XML válido.');
+        }
+        contentType = 'application/xml';
+    }
+
+    const originalName = normalizedName.replace(/[\\/]/g, '_').replace(/[\u0000-\u001f\u007f"]/g, '_');
+    return { buffer, contentType, extension, originalName };
 }
 
 function normalizarCategoria(body) {
@@ -804,7 +845,8 @@ async function enviarEmailPedido(pedido, fornecedor, provider) {
         `Segue o pedido de compra ${pedido.numero}.`,
         `Total: R$ ${total}`,
         pedido.data_entrega ? `Previsão de entrega: ${pedido.data_entrega}` : '',
-        pedido.observacoes ? `Observações: ${pedido.observacoes}` : ''
+        pedido.observacoes ? `Observações: ${pedido.observacoes}` : '',
+        `Favor confirmar o recebimento do pedido e informar a previsão de entrega. Ao faturar, responda a este e-mail anexando o XML da NF-e e o DANFE em PDF. Mantenha o número ${pedido.numero} no assunto.`
     ].filter(Boolean).join('\n');
     const html = `
             <div style="font-family:Arial,sans-serif;color:#1e293b;max-width:720px;margin:0 auto">
@@ -829,6 +871,7 @@ async function enviarEmailPedido(pedido, fornecedor, provider) {
                     </div>
                     <p style="text-align:right;font-size:18px;font-weight:bold;margin:20px 0">Total: R$ ${total}</p>
                     ${observacoes}
+                    <p>Favor confirmar o recebimento do pedido e informar a previsão de entrega. Ao faturar, responda a este e-mail anexando o XML da NF-e e o DANFE em PDF. Mantenha o número ${escaparHtml(pedido.numero)} no assunto.</p>
                     <p style="color:#64748b;font-size:12px;margin-top:24px">Mensagem enviada automaticamente pelo sistema SuperMarket.</p>
                 </div>
             </div>
@@ -3100,9 +3143,165 @@ app.get(
             const { data: fornecedor, error: fornecedorError } = await supabaseAdmin
                 .from('suppliers').select('*').eq('id', pedido.supplier_id).maybeSingle();
             if (fornecedorError) return responderErroFornecedores(res, fornecedorError);
-            return res.json({ data: { ...pedido, fornecedor } });
+            const { data: notasFiscais, error: invoiceError } = await supabaseAdmin
+                .from('purchase_order_invoices')
+                .select('id,original_filename,mime_type,size_bytes,created_at')
+                .eq('purchase_order_id', id)
+                .order('created_at', { ascending: false });
+            if (invoiceError) return responderErroFornecedores(res, invoiceError);
+            return res.json({ data: { ...pedido, fornecedor, notas_fiscais: notasFiscais || [] } });
         } catch (error) {
             return responderErroFornecedores(res, error);
+        }
+    }
+);
+
+app.post(
+    '/api/purchase-orders/:id/invoices',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const orderId = Number(req.params.id);
+        if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+
+        let invoice;
+        try {
+            invoice = decodificarNotaFiscal(req.body?.data_url, req.body?.filename);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+
+        try {
+            const { data: order, error: orderError } = await supabaseAdmin
+                .from('purchase_orders').select('id').eq('id', orderId).maybeSingle();
+            if (orderError) return responderErroFornecedores(res, orderError);
+            if (!order) return res.status(404).json({ error: 'Pedido de compra não encontrado.' });
+
+            const storagePath = `${orderId}/${randomUUID()}.${invoice.extension}`;
+            const { error: uploadError } = await supabaseAdmin.storage
+                .from('purchase-invoices')
+                .upload(storagePath, invoice.buffer, {
+                    contentType: invoice.contentType,
+                    upsert: false
+                });
+            if (uploadError) {
+                console.error('Falha ao armazenar nota fiscal do pedido.', uploadError);
+                if (/bucket not found/i.test(uploadError.message || '')) {
+                    return res.status(503).json({
+                        error: 'O armazenamento das notas fiscais não está configurado. Execute suppliers-purchase-orders.sql no Supabase.'
+                    });
+                }
+                return res.status(502).json({ error: 'Não foi possível armazenar a nota fiscal.' });
+            }
+
+            const { data, error } = await supabaseAdmin.from('purchase_order_invoices')
+                .insert({
+                    purchase_order_id: orderId,
+                    storage_path: storagePath,
+                    original_filename: invoice.originalName,
+                    mime_type: invoice.contentType,
+                    size_bytes: invoice.buffer.length,
+                    uploaded_by: req.userProfile.id
+                })
+                .select('id,original_filename,mime_type,size_bytes,created_at')
+                .single();
+            if (error) {
+                const { error: cleanupError } = await supabaseAdmin.storage
+                    .from('purchase-invoices').remove([storagePath]);
+                if (cleanupError) {
+                    console.error('Não foi possível remover nota fiscal sem registro associado.', cleanupError);
+                }
+                return responderErroFornecedores(res, error);
+            }
+            return res.status(201).json({ data });
+        } catch (error) {
+            console.error('Falha ao anexar nota fiscal ao pedido.', error);
+            return res.status(500).json({ error: 'Não foi possível anexar a nota fiscal ao pedido.' });
+        }
+    }
+);
+
+app.get(
+    '/api/purchase-orders/:id/invoices/:invoiceId/download',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const orderId = Number(req.params.id);
+        const invoiceId = Number(req.params.invoiceId);
+        if (
+            !Number.isSafeInteger(orderId) || orderId <= 0 ||
+            !Number.isSafeInteger(invoiceId) || invoiceId <= 0
+        ) {
+            return res.status(400).json({ error: 'Identificador de pedido ou nota fiscal inválido.' });
+        }
+        try {
+            const { data: invoice, error } = await supabaseAdmin.from('purchase_order_invoices')
+                .select('storage_path,original_filename,mime_type')
+                .eq('id', invoiceId).eq('purchase_order_id', orderId).maybeSingle();
+            if (error) return responderErroFornecedores(res, error);
+            if (!invoice) return res.status(404).json({ error: 'Nota fiscal não encontrada neste pedido.' });
+
+            const { data: file, error: downloadError } = await supabaseAdmin.storage
+                .from('purchase-invoices').download(invoice.storage_path);
+            if (downloadError) {
+                console.error('Falha ao baixar nota fiscal do pedido.', downloadError);
+                return res.status(502).json({ error: 'Não foi possível baixar a nota fiscal.' });
+            }
+            const asciiName = invoice.original_filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\;]/g, '_');
+            res.setHeader('Content-Type', invoice.mime_type);
+            res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(invoice.original_filename)}`);
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Cache-Control', 'private, no-store');
+            return res.send(Buffer.from(await file.arrayBuffer()));
+        } catch (error) {
+            console.error('Falha ao baixar nota fiscal do pedido.', error);
+            return res.status(500).json({ error: 'Não foi possível baixar a nota fiscal.' });
+        }
+    }
+);
+
+app.delete(
+    '/api/purchase-orders/:id/invoices/:invoiceId',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const orderId = Number(req.params.id);
+        const invoiceId = Number(req.params.invoiceId);
+        if (
+            !Number.isSafeInteger(orderId) || orderId <= 0 ||
+            !Number.isSafeInteger(invoiceId) || invoiceId <= 0
+        ) {
+            return res.status(400).json({ error: 'Identificador de pedido ou nota fiscal inválido.' });
+        }
+        try {
+            const { data: invoice, error } = await supabaseAdmin.from('purchase_order_invoices')
+                .select('storage_path')
+                .eq('id', invoiceId).eq('purchase_order_id', orderId).maybeSingle();
+            if (error) return responderErroFornecedores(res, error);
+            if (!invoice) return res.status(404).json({ error: 'Nota fiscal não encontrada neste pedido.' });
+
+            const { error: storageError } = await supabaseAdmin.storage
+                .from('purchase-invoices').remove([invoice.storage_path]);
+            if (storageError) {
+                console.error('Falha ao remover arquivo da nota fiscal.', storageError);
+                return res.status(502).json({ error: 'Não foi possível remover o arquivo da nota fiscal.' });
+            }
+
+            const { error: deleteError } = await supabaseAdmin.from('purchase_order_invoices')
+                .delete().eq('id', invoiceId).eq('purchase_order_id', orderId);
+            if (deleteError) return responderErroFornecedores(res, deleteError);
+            return res.json({ data: { id: invoiceId, deleted: true } });
+        } catch (error) {
+            console.error('Falha ao remover nota fiscal do pedido.', error);
+            return res.status(500).json({ error: 'Não foi possível remover a nota fiscal.' });
         }
     }
 );

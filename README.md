@@ -50,6 +50,12 @@ mesmo script instala a edição de pedidos em aberto com falha no envio; a
 alteração atualiza também o valor da despesa pendente, mas não envia o e-mail
 automaticamente. Despesas pagas não podem ser editadas.
 
+O e-mail do pedido solicita ao fornecedor que responda com o XML da NF-e e o
+DANFE em PDF. A resposta chega à caixa de entrada usada como remetente; um
+administrador pode então anexar os arquivos aos detalhes do pedido. Execute o
+script para criar o bucket privado de notas fiscais. O sistema aceita arquivos
+PDF/XML de até 5 MB e não importa respostas de e-mail automaticamente.
+
 Para outros provedores SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
 `SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env` (o modo padrão é
 `SMTP_AUTH_TYPE=password`).

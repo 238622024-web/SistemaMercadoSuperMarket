@@ -524,6 +524,58 @@
 .purchase-mail-note strong { font-size: 12px; }
 .purchase-mail-note small { font-size: 11px; }
 
+.purchase-invoices {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin: 0 24px 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.purchase-invoices-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.purchase-invoices-head > div { display: grid; gap: 4px; }
+.purchase-invoices-head strong { color: #334155; font-size: 12px; }
+.purchase-invoices-head small,
+.purchase-invoice-empty { color: #64748b; font-size: 10px; }
+.purchase-invoice-empty { margin: 0; }
+
+.purchase-invoice-upload {
+  position: relative;
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 11px;
+  border: 1px solid #c7d2fe;
+  border-radius: 8px;
+  color: #4f46e5;
+  background: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.purchase-invoice-upload.disabled { opacity: .6; cursor: not-allowed; }
+.purchase-invoice-upload input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+
+.purchase-invoice-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.purchase-invoice-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.purchase-invoice-list li > div:first-child { display: grid; min-width: 0; gap: 3px; }
+.purchase-invoice-list li strong { overflow-wrap: anywhere; color: #334155; font-size: 11px; }
+.purchase-invoice-list li small { color: #94a3b8; font-size: 10px; }
+.purchase-invoice-actions { display: flex; flex: 0 0 auto; gap: 8px; }
+.purchase-invoice-actions button { padding: 4px 0; border: 0; color: #4f46e5; background: transparent; font: inherit; font-size: 10px; font-weight: 700; cursor: pointer; }
+.purchase-invoice-actions button:last-child { color: #b91c1c; }
+.purchase-invoice-actions button:disabled { opacity: .5; cursor: not-allowed; }
+
 .purchase-modal-actions {
   display: flex;
   flex-wrap: wrap;
@@ -588,6 +640,8 @@
   .purchase-screen .purchase-stats article { min-height: 72px; }
   .purchase-modal-backdrop { align-items: end; padding: 0; }
   .purchase-modal { width: 100%; max-height: 94vh; border-radius: 17px 17px 0 0; }
+  .purchase-invoices { margin-right: 18px; margin-left: 18px; }
+  .purchase-invoices-head { align-items: flex-start; flex-direction: column; }
   .purchase-edit-form { padding-right: 18px; padding-left: 18px; }
   .purchase-edit-grid { grid-template-columns: 1fr; }
   .purchase-edit-line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px; }

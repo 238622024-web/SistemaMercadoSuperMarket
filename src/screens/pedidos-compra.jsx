@@ -3,11 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import pageCss from '../../ProjetoSuperMarket/pedidos-compra/style.css?inline';
 import sidebarCss from '../../ProjetoSuperMarket/sidebar.css?inline';
 import Sidebar from '../Sidebar.jsx';
+import { authorizedFetch } from '../auth.js';
 import { supplierApi } from '../supplierApi.js';
 import './pedidos-compra.css';
 
 const currency = (value) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const date = (value) => value ? new Date(`${String(value).slice(0, 10)}T00:00:00`).toLocaleDateString('pt-BR') : '—';
+const fileSize = (value) => value < 1024 * 1024
+  ? `${Math.max(1, Math.round(value / 1024))} KB`
+  : `${(value / (1024 * 1024)).toFixed(1)} MB`;
 const statuses = { ordered: 'Em aberto', received: 'Recebido', cancelled: 'Cancelado' };
 
 export default function PedidosCompraScreen() {
@@ -232,6 +236,92 @@ export default function PedidosCompraScreen() {
     }
   };
 
+  const uploadInvoice = async (event) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file || !selected) return;
+    if (file.size > 5 * 1024 * 1024) {
+      showNotice('Cada nota fiscal deve ter no máximo 5 MB.', 'error');
+      input.value = '';
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') {
+            reject(new Error('Não foi possível ler o arquivo selecionado.'));
+            return;
+          }
+          resolve(reader.result);
+        };
+        reader.onerror = () => reject(new Error('Não foi possível ler o arquivo selecionado.'));
+        reader.readAsDataURL(file);
+      });
+      const result = await supplierApi(`/purchase-orders/${selected.id}/invoices`, {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, data_url: dataUrl })
+      });
+      setSelected((current) => current
+        ? { ...current, notas_fiscais: [result.data, ...(current.notas_fiscais || [])] }
+        : current);
+      showNotice('Nota fiscal anexada ao pedido.');
+    } catch (uploadError) {
+      showNotice(uploadError.message || 'Não foi possível anexar a nota fiscal.', 'error');
+    } finally {
+      setBusy(false);
+      input.value = '';
+    }
+  };
+
+  const downloadInvoice = async (invoice) => {
+    setBusy(true);
+    try {
+      const response = await authorizedFetch(
+        `/api/purchase-orders/${selected.id}/invoices/${invoice.id}/download`
+      );
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.error || 'Não foi possível baixar a nota fiscal.');
+      }
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = invoice.original_filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (downloadError) {
+      showNotice(downloadError.message || 'Não foi possível baixar a nota fiscal.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeInvoice = async (invoice) => {
+    if (!window.confirm(`Remover o anexo "${invoice.original_filename}" deste pedido?`)) return;
+    setBusy(true);
+    try {
+      await supplierApi(`/purchase-orders/${selected.id}/invoices/${invoice.id}`, {
+        method: 'DELETE'
+      });
+      setSelected((current) => current
+        ? {
+          ...current,
+          notas_fiscais: (current.notas_fiscais || []).filter((item) => item.id !== invoice.id)
+        }
+        : current);
+      showNotice('Anexo removido do pedido.');
+    } catch (removeError) {
+      showNotice(removeError.message || 'Não foi possível remover o anexo.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <style>{pageCss}</style><style>{sidebarCss}</style>
@@ -323,6 +413,28 @@ export default function PedidosCompraScreen() {
             </>
           )}
           <div className={`purchase-mail-note ${selected.email_status}`}><span>{selected.email_status === 'sent' ? '✓' : '!'}</span><div><strong>{selected.email_status === 'sent' ? 'Pedido enviado por e-mail' : selected.email_status === 'failed' ? 'O envio do e-mail falhou' : 'Envio de e-mail pendente'}</strong><small>{selected.email_sent_at ? `Enviado em ${new Date(selected.email_sent_at).toLocaleString('pt-BR')}` : selected.email_error || 'Configure o SMTP para enviar ou reenviar este pedido.'}</small></div></div>
+          <section className="purchase-invoices" aria-labelledby="purchaseInvoicesTitle">
+            <div className="purchase-invoices-head">
+              <div><strong id="purchaseInvoicesTitle">Notas fiscais</strong><small>Anexe os arquivos recebidos por e-mail. PDF ou XML, até 5 MB cada.</small></div>
+              <label className={`purchase-invoice-upload${busy ? ' disabled' : ''}`}>
+                {busy ? 'Aguarde…' : 'Anexar nota'}
+                <input type="file" accept=".pdf,.xml,application/pdf,application/xml,text/xml" disabled={busy} onChange={uploadInvoice} />
+              </label>
+            </div>
+            {selected.notas_fiscais?.length ? (
+              <ul className="purchase-invoice-list">
+                {selected.notas_fiscais.map((invoice) => (
+                  <li key={invoice.id}>
+                    <div><strong>{invoice.original_filename}</strong><small>{date(invoice.created_at)} · {fileSize(invoice.size_bytes)}</small></div>
+                    <div className="purchase-invoice-actions">
+                      <button type="button" disabled={busy} onClick={() => downloadInvoice(invoice)}>Baixar</button>
+                      <button type="button" disabled={busy} onClick={() => removeInvoice(invoice)}>Remover</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="purchase-invoice-empty">Nenhuma nota fiscal anexada. Peça ao fornecedor o XML e o DANFE em PDF.</p>}
+          </section>
           <footer className="purchase-modal-actions">
             {editing ? (
               <>
@@ -333,7 +445,7 @@ export default function PedidosCompraScreen() {
               <>
                 {selected.email_status === 'failed' && selected.status === 'ordered' && <button type="button" className="button secondary" disabled={busy} onClick={() => startEditing(selected)}>Editar pedido</button>}
                 {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <button type="button" className="button secondary" disabled={busy || !selected.fornecedor?.email} onClick={() => resend(selected)}>{busy ? 'Enviando…' : 'Reenviar e-mail'}</button>}
-                {selected.email_status === 'failed' && selected.status !== 'received' && <button type="button" className="purchase-delete-button" disabled={busy} onClick={() => deleteFailedOrder(selected)}>Excluir pedido</button>}
+                {selected.email_status === 'failed' && selected.status !== 'received' && <button type="button" className="purchase-delete-button" disabled={busy || Boolean(selected.notas_fiscais?.length)} title={selected.notas_fiscais?.length ? 'Remova os anexos da nota fiscal antes de excluir.' : undefined} onClick={() => deleteFailedOrder(selected)}>{selected.notas_fiscais?.length ? 'Remova os anexos para excluir' : 'Excluir pedido'}</button>}
                 {selected.status === 'ordered' && <><button type="button" className="purchase-cancel-button" disabled={busy} onClick={() => changeStatus(selected, 'cancelled')}>Cancelar pedido</button><button type="button" className="button" disabled={busy} onClick={() => changeStatus(selected, 'received')}>Marcar recebido</button></>}
               </>
             )}
