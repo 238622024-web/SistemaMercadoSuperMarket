@@ -100,6 +100,25 @@ export default function PedidosCompraScreen() {
     }
   };
 
+  const deleteFailedOrder = async (order) => {
+    const confirmed = window.confirm(
+      `Excluir permanentemente o pedido ${order.numero}? A despesa pendente vinculada também será removida.`
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      await supplierApi(`/purchase-orders/${order.id}`, { method: 'DELETE' });
+      setOrders((current) => current.filter((item) => item.id !== order.id));
+      setSelected(null);
+      showNotice('Pedido com falha excluído.');
+    } catch (deleteError) {
+      showNotice(deleteError.message || 'Não foi possível excluir o pedido.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <style>{pageCss}</style><style>{sidebarCss}</style>
@@ -167,6 +186,7 @@ export default function PedidosCompraScreen() {
           <div className={`purchase-mail-note ${selected.email_status}`}><span>{selected.email_status === 'sent' ? '✓' : '!'}</span><div><strong>{selected.email_status === 'sent' ? 'Pedido enviado por e-mail' : selected.email_status === 'failed' ? 'O envio do e-mail falhou' : 'Envio de e-mail pendente'}</strong><small>{selected.email_sent_at ? `Enviado em ${new Date(selected.email_sent_at).toLocaleString('pt-BR')}` : selected.email_error || 'Configure o SMTP para enviar ou reenviar este pedido.'}</small></div></div>
           <footer className="purchase-modal-actions">
             {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <button type="button" className="button secondary" disabled={busy || !selected.fornecedor?.email} onClick={() => resend(selected)}>{busy ? 'Enviando…' : 'Reenviar e-mail'}</button>}
+            {selected.email_status === 'failed' && selected.status !== 'received' && <button type="button" className="purchase-delete-button" disabled={busy} onClick={() => deleteFailedOrder(selected)}>Excluir pedido</button>}
             {selected.status === 'ordered' && <><button type="button" className="purchase-cancel-button" disabled={busy} onClick={() => changeStatus(selected, 'cancelled')}>Cancelar pedido</button><button type="button" className="button" disabled={busy} onClick={() => changeStatus(selected, 'received')}>Marcar recebido</button></>}
           </footer>
         </section>

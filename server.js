@@ -3107,6 +3107,35 @@ app.get(
     }
 );
 
+app.delete(
+    '/api/purchase-orders/:id',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+        try {
+            const { error } = await supabaseAdmin.rpc('delete_failed_purchase_order', {
+                p_order_id: id
+            });
+            if (error?.code === 'P0002') {
+                return res.status(404).json({ error: 'Pedido de compra não encontrado.' });
+            }
+            if (error?.code === '55000') {
+                return res.status(409).json({ error: error.message });
+            }
+            if (error) return responderErroFornecedores(res, error);
+            return res.json({ data: { id, deleted: true } });
+        } catch (error) {
+            return responderErroFornecedores(res, error);
+        }
+    }
+);
+
 app.post(
     '/api/purchase-orders',
     exigirSupabase,

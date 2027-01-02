@@ -69,6 +69,45 @@ create table if not exists public.financial_expenses (
 create index if not exists financial_expenses_due_status_idx
     on public.financial_expenses (status, data_vencimento);
 
+create or replace function public.delete_failed_purchase_order(p_order_id bigint)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    order_record public.purchase_orders%rowtype;
+    expense_status text;
+begin
+    select * into order_record
+      from public.purchase_orders
+     where id = p_order_id
+     for update;
+
+    if not found then
+        raise exception using errcode = 'P0002', message = 'Pedido de compra não encontrado.';
+    end if;
+    if order_record.email_status <> 'failed' then
+        raise exception using errcode = '55000', message = 'Somente pedidos com falha no envio podem ser excluídos.';
+    end if;
+    if order_record.status = 'received' then
+        raise exception using errcode = '55000', message = 'Pedidos recebidos não podem ser excluídos.';
+    end if;
+
+    select status into expense_status
+      from public.financial_expenses
+     where purchase_order_id = p_order_id
+     for update;
+
+    if expense_status = 'paid' then
+        raise exception using errcode = '55000', message = 'Não é possível excluir um pedido com despesa paga.';
+    end if;
+
+    delete from public.purchase_orders where id = p_order_id;
+    return jsonb_build_object('id', p_order_id, 'deleted', true);
+end;
+$$;
+
 create or replace function public.create_purchase_order_expense()
 returns trigger
 language plpgsql
@@ -139,3 +178,5 @@ grant all on table public.financial_expenses to service_role;
 grant usage, select on sequence public.suppliers_id_seq to service_role;
 grant usage, select on sequence public.purchase_orders_id_seq to service_role;
 grant usage, select on sequence public.financial_expenses_id_seq to service_role;
+revoke all on function public.delete_failed_purchase_order(bigint) from public;
+grant execute on function public.delete_failed_purchase_order(bigint) to service_role;

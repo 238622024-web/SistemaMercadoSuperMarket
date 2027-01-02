@@ -41,7 +41,10 @@ O mesmo script cria a tabela de despesas a pagar, transforma os pedidos de compr
 existentes em despesas e instala o gatilho que cadastra automaticamente uma
 despesa para cada novo pedido. O vencimento é calculado com o prazo de pagamento
 do fornecedor; despesas manuais podem ser cadastradas e marcadas como pagas na
-tela **Contas a Pagar**.
+tela **Contas a Pagar**. Execute novamente o script para instalar a exclusão
+protegida de pedidos com falha no envio de e-mail. A exclusão também remove a
+despesa pendente vinculada; pedidos recebidos ou com despesa paga não podem ser
+excluídos.
 
 Para outros provedores SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
 `SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env` (o modo padrão é

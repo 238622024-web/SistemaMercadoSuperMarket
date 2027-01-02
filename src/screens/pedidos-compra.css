@@ -467,6 +467,20 @@
   cursor: pointer;
 }
 
+.purchase-delete-button {
+  padding: 0 12px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  color: #fff;
+  background: #b91c1c;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.purchase-delete-button:disabled { opacity: .6; cursor: not-allowed; }
+
 @media (max-width: 1000px) {
   .purchase-screen .purchase-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
