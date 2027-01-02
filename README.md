@@ -44,7 +44,9 @@ do fornecedor; despesas manuais podem ser cadastradas e marcadas como pagas na
 tela **Contas a Pagar**. Execute novamente o script para instalar a exclusão
 protegida de pedidos com falha no envio de e-mail. A exclusão também remove a
 despesa pendente vinculada; pedidos recebidos ou com despesa paga não podem ser
-excluídos.
+excluídos. O mesmo script instala a edição de pedidos em aberto com falha no
+envio; a alteração atualiza também o valor da despesa pendente, mas não envia o
+e-mail automaticamente. Despesas pagas não podem ser editadas.
 
 Para outros provedores SMTP, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
 `SMTP_USER`, `SMTP_PASSWORD` e `SMTP_FROM` no `.env` (o modo padrão é

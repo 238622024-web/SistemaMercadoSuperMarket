@@ -3136,6 +3136,54 @@ app.delete(
     }
 );
 
+app.put(
+    '/api/purchase-orders/:id',
+    exigirSupabase,
+    exigirUsuario,
+    exigirPapel('admin'),
+    exigirBancoAdministrativo,
+    async (req, res) => {
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+            return res.status(400).json({ error: 'Identificador de pedido inválido.' });
+        }
+        const entrega = dataIsoValida(req.body?.data_entrega);
+        if (entrega === undefined) {
+            return res.status(400).json({ error: 'Informe uma data de entrega válida.' });
+        }
+        const observacoes = textoOpcional(req.body?.observacoes);
+        if (observacoes && observacoes.length > 2000) {
+            return res.status(400).json({ error: 'As observações podem ter no máximo 2.000 caracteres.' });
+        }
+        let valores;
+        try {
+            valores = normalizarItensPedido(req.body?.itens);
+        } catch (error) {
+            return res.status(400).json({ error: error.message });
+        }
+
+        try {
+            const { data, error } = await supabaseAdmin.rpc('update_failed_purchase_order', {
+                p_order_id: id,
+                p_data_entrega: entrega,
+                p_observacoes: observacoes,
+                p_itens: valores.itens,
+                p_total: valores.total
+            });
+            if (error?.code === 'P0002') {
+                return res.status(404).json({ error: 'Pedido de compra não encontrado.' });
+            }
+            if (error?.code === '55000') {
+                return res.status(409).json({ error: error.message });
+            }
+            if (error) return responderErroFornecedores(res, error);
+            return res.json({ data });
+        } catch (error) {
+            return responderErroFornecedores(res, error);
+        }
+    }
+);
+
 app.post(
     '/api/purchase-orders',
     exigirSupabase,

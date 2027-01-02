@@ -69,6 +69,62 @@ create table if not exists public.financial_expenses (
 create index if not exists financial_expenses_due_status_idx
     on public.financial_expenses (status, data_vencimento);
 
+create or replace function public.update_failed_purchase_order(
+    p_order_id bigint,
+    p_data_entrega date,
+    p_observacoes text,
+    p_itens jsonb,
+    p_total numeric
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+    order_record public.purchase_orders%rowtype;
+    expense_status text;
+begin
+    select * into order_record
+      from public.purchase_orders
+     where id = p_order_id
+     for update;
+
+    if not found then
+        raise exception using errcode = 'P0002', message = 'Pedido de compra não encontrado.';
+    end if;
+    if order_record.email_status <> 'failed' or order_record.status <> 'ordered' then
+        raise exception using errcode = '55000', message = 'Somente pedidos em aberto com falha no envio podem ser editados.';
+    end if;
+
+    select status into expense_status
+      from public.financial_expenses
+     where purchase_order_id = p_order_id
+     for update;
+
+    if expense_status = 'paid' then
+        raise exception using errcode = '55000', message = 'Não é possível editar um pedido com despesa paga.';
+    end if;
+
+    update public.purchase_orders
+       set data_entrega = p_data_entrega,
+           observacoes = p_observacoes,
+           itens = p_itens,
+           total = p_total,
+           updated_at = now()
+     where id = p_order_id
+     returning * into order_record;
+
+    update public.financial_expenses
+       set valor = p_total,
+           updated_at = now()
+     where purchase_order_id = p_order_id
+       and status = 'pending';
+
+    return to_jsonb(order_record);
+end;
+$$;
+
 create or replace function public.delete_failed_purchase_order(p_order_id bigint)
 returns jsonb
 language plpgsql
@@ -178,5 +234,7 @@ grant all on table public.financial_expenses to service_role;
 grant usage, select on sequence public.suppliers_id_seq to service_role;
 grant usage, select on sequence public.purchase_orders_id_seq to service_role;
 grant usage, select on sequence public.financial_expenses_id_seq to service_role;
+revoke all on function public.update_failed_purchase_order(bigint, date, text, jsonb, numeric) from public;
+grant execute on function public.update_failed_purchase_order(bigint, date, text, jsonb, numeric) to service_role;
 revoke all on function public.delete_failed_purchase_order(bigint) from public;
 grant execute on function public.delete_failed_purchase_order(bigint) to service_role;

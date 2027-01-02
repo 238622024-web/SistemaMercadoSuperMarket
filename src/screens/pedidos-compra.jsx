@@ -21,6 +21,10 @@ export default function PedidosCompraScreen() {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(false);
   const [emailProvider, setEmailProvider] = useState('gmail');
+  const [products, setProducts] = useState([]);
+  const [editing, setEditing] = useState(false);
+  const [editForm, setEditForm] = useState({ data_entrega: '', observacoes: '' });
+  const [editItems, setEditItems] = useState([]);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -55,6 +59,7 @@ export default function PedidosCompraScreen() {
 
   const showOrder = async (order) => {
     setSelected(order);
+    setEditing(false);
     setEmailProvider(order.email_provider || 'gmail');
     try {
       const result = await supplierApi(`/purchase-orders/${order.id}`);
@@ -114,6 +119,100 @@ export default function PedidosCompraScreen() {
       showNotice('Pedido com falha excluído.');
     } catch (deleteError) {
       showNotice(deleteError.message || 'Não foi possível excluir o pedido.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEditing = async (order) => {
+    setBusy(true);
+    try {
+      const result = await supplierApi('/products');
+      const availableProducts = result.data || [];
+      setProducts(availableProducts);
+      setEditForm({
+        data_entrega: String(order.data_entrega || '').slice(0, 10),
+        observacoes: order.observacoes || ''
+      });
+      setEditItems((order.itens || []).map((item) => {
+        const product = availableProducts.find((candidate) =>
+          Number(candidate.id) === Number(item.produto_id)
+        ) || availableProducts.find((candidate) => (
+          item.codigo &&
+          (candidate.codigo === item.codigo || candidate.codigo_barras === item.codigo)
+        ));
+        return {
+          produto_id: product ? String(product.id) : '',
+          nome: product?.nome || item.nome || '',
+          codigo: product?.codigo || product?.codigo_barras || item.codigo || '',
+          unidade: product?.unidade || item.unidade || 'un',
+          quantidade: String(item.quantidade ?? '1'),
+          preco_unitario: String(item.preco_unitario ?? '0')
+        };
+      }));
+      setEditing(true);
+    } catch (loadError) {
+      showNotice(loadError.message || 'Não foi possível carregar os produtos para edição.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setEditItemField = (index, field, value) => {
+    setEditItems((items) => items.map((item, itemIndex) =>
+      itemIndex === index ? { ...item, [field]: value } : item
+    ));
+  };
+
+  const selectEditProduct = (index, productId) => {
+    const product = products.find((item) => String(item.id) === productId);
+    setEditItems((items) => items.map((item, itemIndex) => (
+      itemIndex === index
+        ? product
+          ? {
+            ...item,
+            produto_id: String(product.id),
+            nome: product.nome,
+            codigo: product.codigo || product.codigo_barras || '',
+            unidade: product.unidade || 'un',
+            preco_unitario: item.preco_unitario || String(product.preco_custo ?? '')
+          }
+          : { ...item, produto_id: '', nome: '', codigo: '', unidade: 'un' }
+        : item
+    )));
+  };
+
+  const editTotal = editItems.reduce((total, item) => (
+    total + (Number(String(item.quantidade).replace(',', '.')) || 0) *
+      (Number(String(item.preco_unitario).replace(',', '.')) || 0)
+  ), 0);
+
+  const saveOrderEdit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const result = await supplierApi(`/purchase-orders/${selected.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          data_entrega: editForm.data_entrega || null,
+          observacoes: editForm.observacoes,
+          itens: editItems.map((item) => ({
+            ...item,
+            produto_id: Number(item.produto_id),
+            quantidade: Number(String(item.quantidade).replace(',', '.')),
+            preco_unitario: Number(String(item.preco_unitario).replace(',', '.'))
+          }))
+        })
+      });
+      const updatedOrder = { ...selected, ...result.data };
+      setSelected(updatedOrder);
+      setOrders((current) => current.map((item) => (
+        item.id === updatedOrder.id ? { ...item, ...updatedOrder } : item
+      )));
+      setEditing(false);
+      showNotice('Pedido atualizado. Reenvie o e-mail quando estiver pronto.');
+    } catch (saveError) {
+      showNotice(saveError.message || 'Não foi possível atualizar o pedido.', 'error');
     } finally {
       setBusy(false);
     }
@@ -179,15 +278,51 @@ export default function PedidosCompraScreen() {
             <div><span>Previsão de entrega</span><strong>{date(selected.data_entrega)}</strong></div>
             <div><span>Status</span><strong><span className={`purchase-status ${selected.status}`}>{statuses[selected.status] || selected.status}</span></strong></div>
           </div>
-          <div className="purchase-item-table-wrap"><table className="purchase-item-table"><thead><tr><th>Produto</th><th>Código</th><th>Quantidade</th><th>Unitário</th><th>Subtotal</th></tr></thead><tbody>{(selected.itens || []).map((item, index) => <tr key={`${item.codigo || item.nome}-${index}`}><td><strong>{item.nome}</strong></td><td>{item.codigo || '—'}</td><td>{item.quantidade} {item.unidade || ''}</td><td>{currency(item.preco_unitario)}</td><td><strong>{currency(item.subtotal)}</strong></td></tr>)}</tbody></table></div>
-          <div className="purchase-detail-total"><span>Total do pedido</span><strong>{currency(selected.total)}</strong></div>
-          {selected.observacoes && <div className="purchase-notes"><span>Observações</span><p>{selected.observacoes}</p></div>}
-          {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <label className="purchase-provider-field"><span>Enviar pelo</span><select value={emailProvider} onChange={(event) => setEmailProvider(event.target.value)} disabled={busy}><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail</option></select></label>}
+          {editing ? (
+            <form id="purchase-edit-form" className="purchase-edit-form" onSubmit={saveOrderEdit}>
+              <div className="purchase-edit-grid">
+                <label className="purchase-edit-field"><span>Previsão de entrega</span><input type="date" value={editForm.data_entrega} onChange={(event) => setEditForm((current) => ({ ...current, data_entrega: event.target.value }))} /></label>
+                <div className="purchase-edit-field"><span>Fornecedor</span><strong>{selected.fornecedor?.nome || '—'}</strong></div>
+              </div>
+              <div className="purchase-edit-items-head"><strong>Itens do pedido</strong><button type="button" className="purchase-edit-add" onClick={() => setEditItems((items) => [...items, { produto_id: '', nome: '', codigo: '', unidade: 'un', quantidade: '1', preco_unitario: '' }])}>+ Adicionar item</button></div>
+              <div className="purchase-edit-items">
+                {editItems.map((item, index) => (
+                  <div className="purchase-edit-line" key={index}>
+                    <label className="purchase-edit-field purchase-edit-product"><span>Produto</span><select required value={item.produto_id} onChange={(event) => selectEditProduct(index, event.target.value)}><option value="">Selecione um produto</option>{products.map((product) => <option key={product.id} value={product.id}>{product.nome} · {product.codigo || product.codigo_barras || 'sem código'}</option>)}</select></label>
+                    <label className="purchase-edit-field"><span>Quantidade</span><input required type="number" min="0.01" step="0.01" value={item.quantidade} onChange={(event) => setEditItemField(index, 'quantidade', event.target.value)} /></label>
+                    <label className="purchase-edit-field"><span>Unitário (R$)</span><input required type="number" min="0" step="0.01" value={item.preco_unitario} onChange={(event) => setEditItemField(index, 'preco_unitario', event.target.value)} /></label>
+                    <button type="button" className="purchase-edit-remove" onClick={() => setEditItems((items) => items.filter((_, itemIndex) => itemIndex !== index))} disabled={editItems.length === 1} aria-label={`Remover item ${index + 1}`}>×</button>
+                    <small className="purchase-edit-item-meta">{item.codigo || 'Sem código'} · {item.unidade.toUpperCase()}</small>
+                  </div>
+                ))}
+              </div>
+              <label className="purchase-edit-field"><span>Observações para o fornecedor</span><textarea rows="3" maxLength="2000" value={editForm.observacoes} onChange={(event) => setEditForm((current) => ({ ...current, observacoes: event.target.value }))} /></label>
+              <div className="purchase-detail-total"><span>Total do pedido</span><strong>{currency(editTotal)}</strong></div>
+              <p className="purchase-edit-hint">Salvar altera o pedido e a despesa pendente vinculada. O e-mail não será enviado até você clicar em “Reenviar e-mail”.</p>
+            </form>
+          ) : (
+            <>
+              <div className="purchase-item-table-wrap"><table className="purchase-item-table"><thead><tr><th>Produto</th><th>Código</th><th>Quantidade</th><th>Unitário</th><th>Subtotal</th></tr></thead><tbody>{(selected.itens || []).map((item, index) => <tr key={`${item.codigo || item.nome}-${index}`}><td><strong>{item.nome}</strong></td><td>{item.codigo || '—'}</td><td>{item.quantidade} {item.unidade || ''}</td><td>{currency(item.preco_unitario)}</td><td><strong>{currency(item.subtotal)}</strong></td></tr>)}</tbody></table></div>
+              <div className="purchase-detail-total"><span>Total do pedido</span><strong>{currency(selected.total)}</strong></div>
+              {selected.observacoes && <div className="purchase-notes"><span>Observações</span><p>{selected.observacoes}</p></div>}
+              {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <label className="purchase-provider-field"><span>Enviar pelo</span><select value={emailProvider} onChange={(event) => setEmailProvider(event.target.value)} disabled={busy}><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail</option></select></label>}
+            </>
+          )}
           <div className={`purchase-mail-note ${selected.email_status}`}><span>{selected.email_status === 'sent' ? '✓' : '!'}</span><div><strong>{selected.email_status === 'sent' ? 'Pedido enviado por e-mail' : selected.email_status === 'failed' ? 'O envio do e-mail falhou' : 'Envio de e-mail pendente'}</strong><small>{selected.email_sent_at ? `Enviado em ${new Date(selected.email_sent_at).toLocaleString('pt-BR')}` : selected.email_error || 'Configure o SMTP para enviar ou reenviar este pedido.'}</small></div></div>
           <footer className="purchase-modal-actions">
-            {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <button type="button" className="button secondary" disabled={busy || !selected.fornecedor?.email} onClick={() => resend(selected)}>{busy ? 'Enviando…' : 'Reenviar e-mail'}</button>}
-            {selected.email_status === 'failed' && selected.status !== 'received' && <button type="button" className="purchase-delete-button" disabled={busy} onClick={() => deleteFailedOrder(selected)}>Excluir pedido</button>}
-            {selected.status === 'ordered' && <><button type="button" className="purchase-cancel-button" disabled={busy} onClick={() => changeStatus(selected, 'cancelled')}>Cancelar pedido</button><button type="button" className="button" disabled={busy} onClick={() => changeStatus(selected, 'received')}>Marcar recebido</button></>}
+            {editing ? (
+              <>
+                <button type="button" className="button secondary" disabled={busy} onClick={() => setEditing(false)}>Cancelar edição</button>
+                <button type="submit" className="button" form="purchase-edit-form" disabled={busy || !editItems.length}>{busy ? 'Salvando…' : 'Salvar alterações'}</button>
+              </>
+            ) : (
+              <>
+                {selected.email_status === 'failed' && selected.status === 'ordered' && <button type="button" className="button secondary" disabled={busy} onClick={() => startEditing(selected)}>Editar pedido</button>}
+                {selected.email_status !== 'sent' && selected.status !== 'cancelled' && <button type="button" className="button secondary" disabled={busy || !selected.fornecedor?.email} onClick={() => resend(selected)}>{busy ? 'Enviando…' : 'Reenviar e-mail'}</button>}
+                {selected.email_status === 'failed' && selected.status !== 'received' && <button type="button" className="purchase-delete-button" disabled={busy} onClick={() => deleteFailedOrder(selected)}>Excluir pedido</button>}
+                {selected.status === 'ordered' && <><button type="button" className="purchase-cancel-button" disabled={busy} onClick={() => changeStatus(selected, 'cancelled')}>Cancelar pedido</button><button type="button" className="button" disabled={busy} onClick={() => changeStatus(selected, 'received')}>Marcar recebido</button></>}
+              </>
+            )}
           </footer>
         </section>
       </div>}
