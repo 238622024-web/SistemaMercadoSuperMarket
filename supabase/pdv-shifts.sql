@@ -1,6 +1,6 @@
 create table if not exists public.pdv_shifts (
     id uuid primary key default gen_random_uuid(),
-    register_number smallint not null check (register_number in (1, 2)),
+    register_number smallint not null check (register_number in (1, 2, 3)),
     operator_id uuid not null references auth.users(id),
     operator_name text not null,
     operator_role text not null check (operator_role in ('admin', 'cashier', 'cashier_product')),

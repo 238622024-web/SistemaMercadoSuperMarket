@@ -1221,7 +1221,7 @@ app.get(
         const openShifts = shifts || [];
         return res.json({
             current: openShifts.find((shift) => shift.operator_id === req.authUser.id) || null,
-            registers: [1, 2].map((registerNumber) => {
+            registers: [1, 2, 3].map((registerNumber) => {
                 const shift = openShifts.find((item) => item.register_number === registerNumber);
                 return {
                     register_number: registerNumber,
@@ -1243,8 +1243,8 @@ app.post(
     async (req, res) => {
         const registerNumber = req.body?.registerNumber;
         const openingCash = req.body?.openingCash;
-        if (![1, 2].includes(registerNumber)) {
-            return res.status(400).json({ error: 'Selecione o Caixa 1 ou o Caixa 2.' });
+        if (![1, 2, 3].includes(registerNumber)) {
+            return res.status(400).json({ error: 'Selecione um caixa válido entre 1 e 3.' });
         }
         if (!valorDeCaixaValido(openingCash)) {
             return res.status(400).json({ error: 'Informe um valor inicial válido, igual ou maior que zero.' });

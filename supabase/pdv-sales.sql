@@ -4,7 +4,7 @@ create table if not exists public.pdv_sales (
     shift_id uuid not null references public.pdv_shifts(id) on delete restrict,
     operator_id uuid not null references auth.users(id) on delete restrict,
     operator_name text not null,
-    register_number smallint not null check (register_number in (1, 2)),
+    register_number smallint not null check (register_number in (1, 2, 3)),
     payment_method text not null check (payment_method in ('money', 'debit', 'credit', 'pix', 'elo_meal', 'elo_food')),
     total numeric(14, 2) not null check (total >= 0),
     status text not null default 'completed' check (status = 'completed'),
