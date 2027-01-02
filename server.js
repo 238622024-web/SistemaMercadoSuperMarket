@@ -3120,10 +3120,17 @@ app.delete(
         }
         try {
             const { error } = await supabaseAdmin.rpc('delete_failed_purchase_order', {
-                p_order_id: id
+                p_order_id: id,
+                p_confirm_paid_expense: req.body?.confirm_paid_expense === true
             });
             if (error?.code === 'P0002') {
                 return res.status(404).json({ error: 'Pedido de compra não encontrado.' });
+            }
+            if (error?.code === 'P0001') {
+                return res.status(409).json({
+                    error: error.message,
+                    confirm_paid_expense: true
+                });
             }
             if (error?.code === '55000') {
                 return res.status(409).json({ error: error.message });

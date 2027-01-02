@@ -107,13 +107,27 @@ export default function PedidosCompraScreen() {
 
   const deleteFailedOrder = async (order) => {
     const confirmed = window.confirm(
-      `Excluir permanentemente o pedido ${order.numero}? A despesa pendente vinculada também será removida.`
+      `Excluir permanentemente o pedido ${order.numero}? A despesa vinculada também será removida.`
     );
     if (!confirmed) return;
 
     setBusy(true);
     try {
-      await supplierApi(`/purchase-orders/${order.id}`, { method: 'DELETE' });
+      const path = `/purchase-orders/${order.id}`;
+      const removeOrder = (confirmPaidExpense) => supplierApi(path, {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm_paid_expense: confirmPaidExpense })
+      });
+      try {
+        await removeOrder(false);
+      } catch (deleteError) {
+        if (!deleteError.data?.confirm_paid_expense) throw deleteError;
+        const confirmPaidExpense = window.confirm(
+          'A despesa vinculada está marcada como paga. Você confirmou que nenhum pagamento aconteceu e que este registro de teste pode ser removido?'
+        );
+        if (!confirmPaidExpense) return;
+        await removeOrder(true);
+      }
       setOrders((current) => current.filter((item) => item.id !== order.id));
       setSelected(null);
       showNotice('Pedido com falha excluído.');

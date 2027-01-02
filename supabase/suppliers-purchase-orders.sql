@@ -125,7 +125,12 @@ begin
 end;
 $$;
 
-create or replace function public.delete_failed_purchase_order(p_order_id bigint)
+drop function if exists public.delete_failed_purchase_order(bigint);
+
+create or replace function public.delete_failed_purchase_order(
+    p_order_id bigint,
+    p_confirm_paid_expense boolean
+)
 returns jsonb
 language plpgsql
 security definer
@@ -155,8 +160,8 @@ begin
      where purchase_order_id = p_order_id
      for update;
 
-    if expense_status = 'paid' then
-        raise exception using errcode = '55000', message = 'Não é possível excluir um pedido com despesa paga.';
+    if expense_status = 'paid' and not coalesce(p_confirm_paid_expense, false) then
+        raise exception using errcode = 'P0001', message = 'A despesa vinculada está marcada como paga.';
     end if;
 
     delete from public.purchase_orders where id = p_order_id;
@@ -236,5 +241,5 @@ grant usage, select on sequence public.purchase_orders_id_seq to service_role;
 grant usage, select on sequence public.financial_expenses_id_seq to service_role;
 revoke all on function public.update_failed_purchase_order(bigint, date, text, jsonb, numeric) from public;
 grant execute on function public.update_failed_purchase_order(bigint, date, text, jsonb, numeric) to service_role;
-revoke all on function public.delete_failed_purchase_order(bigint) from public;
-grant execute on function public.delete_failed_purchase_order(bigint) to service_role;
+revoke all on function public.delete_failed_purchase_order(bigint, boolean) from public;
+grant execute on function public.delete_failed_purchase_order(bigint, boolean) to service_role;
